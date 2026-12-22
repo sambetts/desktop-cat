@@ -159,12 +159,12 @@ const catMotion = (() => {
     if (cat.state === 'nosed') return 'nosed';
     if (Math.abs(cat.vx) > 1) return 'go';
     if (cat.state === 'greet' || cat.state === 'groom' || cat.state === 'groomed') return cat.state;
-    if (cat.state === 'spar') return 'bat';
+    if (cat.state === 'spar') return 'spar';
     if (cat.state === 'settle') return (cat.stateTime || 0) > 1.9 ? 'knead' : 'settle';
     if (cat.state === 'lick' || cat.state === 'bat') return cat.state;
     return 'sit';
   }
-  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf, sniff, nuzzle, box, nosed: sit, greet, groom, groomed };
+  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, spar: sit, held, belly, petted: sit, cosy: loaf, sniff, nuzzle, box, nosed: sit, greet, groom, groomed };
   const BLEND = { sniff: 0.3, nuzzle: 0.3, box: 0.3, held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
 
   // The pose for this moment. `still` (reduced motion) stops the clock and the footwork.
@@ -268,8 +268,8 @@ const catMotion = (() => {
       for (const [k, o] of [['fn', 0], ['ff', 0.5], ['hn', 0.5], ['hf', 0]]) { const s = wave(since * 2.2 + o) * run; p[`${k}x`] += s * 2.4; p[`${k}a`] += s * 24; }
       p.lid = Math.max(p.lid, calm * 0.42); p.pupil = lerp(1, 0.35, calm); p.ear = lerp(0.34, 0.1, calm); p.t3 += wave(t * 0.8) * (still ? 0 : 18);
     } else if (key === 'lick') wash(p, still ? 0.3 : since);
-    else if (key === 'bat' && cat.state === 'spar' && cat.flinch > 0 && !still) { p.hx -= 1.6 * cat.flinch; p.ear += 0.5 * cat.flinch; p.lid = Math.max(p.lid, 0.5 * cat.flinch); }
-    if (key === 'bat' && cat.paw) {
+    else if (key === 'spar' && cat.flinch > 0 && !still) { p.hx -= 1.6 * cat.flinch; p.ear += 0.5 * cat.flinch; p.lid = Math.max(p.lid, 0.5 * cat.flinch); }
+    if ((key === 'bat' || key === 'spar') && cat.paw) {
       // The paw reaches for its target (cat.paw, from the feet in screen pixels) as far as the leg allows.
       const sx = 4, sy = -11;
       let dx = cat.paw.x * cat.dir / scale - sx, dy = cat.paw.y / scale - sy;
@@ -314,7 +314,7 @@ const catMotion = (() => {
   }
 
   // Head, eyes and ears follow whatever has the cat's attention. The eyes lead and the head comes after them.
-  const FACES = new Set(['box', 'sniff', 'greet', 'held', 'petted', 'cosy', 'sit', 'go', 'stalk', 'ready', 'loaf', 'climb', 'air', 'bat', 'knead', 'settle']);
+  const FACES = new Set(['box', 'sniff', 'greet', 'held', 'petted', 'cosy', 'sit', 'go', 'stalk', 'ready', 'loaf', 'climb', 'air', 'bat', 'spar', 'knead', 'settle']);
   function lookTarget(cat, scale) {
     if (!cat.look) return { x: 0, y: 0, on: 0 };
     const x = cat.look.x * cat.dir / scale, y = cat.look.y / scale + 24, d = Math.hypot(x, y, 26);
@@ -336,7 +336,7 @@ const catMotion = (() => {
     if (still) return;
     // Quick blinks at odd moments, and an ear that turns towards nothing in particular.
     const beat = Math.floor(t / 3.1), into = t - beat * 3.1 - 0.4 - hash(beat) * 2.2;
-    if (key !== 'bat') p.lid = Math.max(p.lid, bump(into, 0, 0.17));
+    if (key !== 'bat' && key !== 'spar') p.lid = Math.max(p.lid, bump(into, 0, 0.17));
     const twitch = Math.floor(t / 4.3), when = t - twitch * 4.3 - 0.3 - hash(twitch + 50) * 3, turn = Math.max(0, bump(when, 0, 0.13), bump(when, 0.16, 0.3)) * 0.42;
     if (hash(twitch + 9) < 0.5) p.earL += turn; else p.earR += turn;
     // A slow blink (half closed, closed, half closed) is how cats say they trust you.

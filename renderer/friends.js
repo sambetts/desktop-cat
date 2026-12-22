@@ -129,12 +129,13 @@ behaviours.groom = () => { if (mate()) closeTo(mate(), EARS); };
 behaviours.groomed = () => { cat.vx = 0; };
 behaviours.spar = (dt) => { // rearing up and boxing, paws flying, each in turn
   const o = mate(), s = catArt.scale;
-  cat.flinch = Math.max(0, (cat.flinch || 0) - dt * 4); cat.paw = null;
+  cat.flinch = Math.max(0, (cat.flinch || 0) - dt * 4);
   if (!o || !closeTo(o, PAWS) && game?.lead === cat) return;
   const cycle = 0.86, phase = (cat.stateTime + (game?.lead === cat ? 0 : cycle / 2)) % cycle;
-  if (phase < 0.18) cat.paw = { x: cat.dir * 13 * s, y: -28 * s };
-  else if (phase < 0.32) { cat.paw = { x: cat.dir * 21 * s, y: -21 * s }; if (phase > 0.24) o.flinch = 1; }
-  else if (phase < 0.5) cat.paw = { x: cat.dir * 14 * s, y: -9 * s };
+  // Up beside its head, out at the other's nose, and down again.
+  const [x, y] = phase < 0.18 ? [13, -28] : phase < 0.32 ? [21, -21] : [9, -1], from = cat.paw || { x: cat.dir * 9 * s, y: -s }, near = 1 - Math.exp(-dt * 26);
+  cat.paw = { x: from.x + (cat.dir * x * s - from.x) * near, y: from.y + (y * s - from.y) * near };
+  if (phase > 0.24 && phase < 0.32) o.flinch = 1;
 };
 // Tag: one runs, the other runs after it, and when it's caught they swap. A cornered cat jumps clean over the other,
 // but the same trick doesn't work twice.

@@ -442,12 +442,13 @@ function checkFriends(k) {
     if (first.dir === second.dir) k.fail('Two cats saying hello must face each other');
     Math.random = () => roll; for (let t = 0; t < 3 && game?.kind === 'greet'; t += k.step) update(k.step); Math.random = quiet;
     if (game?.kind !== kind) k.fail(`They must go on to ${kind}, not ${game?.kind}`);
-    let swaps = 0, was = first.state, leapt = 0;
+    let swaps = 0, was = first.state, leapt = 0; const paws = new Map();
     k.run(`Playing ${kind}`, 30, () => !game || game.kind !== kind, () => {
       watch(); if (kind === 'tag' && first.state !== was && ['tag', 'flee'].includes(first.state) && ['tag', 'flee'].includes(was)) swaps++; was = first.state;
       const centre = { x: (first.x + second.x) / 2, y: home.y };
       if (kind === 'tag' && game?.kind === kind) { if (first.air || second.air) { leapt++; if (Math.abs(first.x - second.x) < 20 * s) k.snap('Over the top', centre); } else if (first.vx && second.vx && first.stateTime > 0.8) k.snap('Tag', centre); }
-      if (first.state === 'spar' && first.stateTime > 1 && first.paw && first.rig.mix === 1) k.snap('Boxing', centre);
+      for (const c of cats) { const now = c.state === 'spar' && c.rig.key === 'spar' ? { x: c.rig.pose.fnx, y: c.rig.pose.fny } : null, last = paws.get(c); if (now && last && Math.hypot(now.x - last.x, now.y - last.y) > 17) k.fail('A boxing cat\'s paw must swing, not jump'); paws.set(c, now); }
+      if (first.state === 'spar' && first.stateTime > 1 && first.rig.pose.fny < -18 && first.rig.mix === 1) k.snap('Boxing', centre);
       if (first.state === 'groom' && first.stateTime > 2) k.snap('Hold still', centre);
     });
     if (kind === 'tag' && !swaps) k.fail('Somebody must get caught');
