@@ -1,0 +1,262 @@
+// The cat's things: meals in a bowl, a yarn ball, a cup to knock over and a laser dot. All drawn from where they rest on the floor.
+const props = (() => {
+  const { clamp, lerp, ease, fract, hash, TAU } = catMotion;
+  const mix = catCoats.mix, LINE = '#3a2c3a';
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const MENU = ['kibble', 'fish', 'salmon'];
+
+  const path = (draw) => { const p = new Path2D(); draw(p); return p; };
+  const oval = (x, y, rx, ry, turn = 0) => path((p) => p.ellipse(x, y, rx, ry, turn, 0, TAU));
+  const fill = (ctx, p, style) => { ctx.fillStyle = style; ctx.fill(p); };
+  const stroke = (ctx, p, style, width) => { ctx.strokeStyle = style; ctx.lineWidth = width; ctx.stroke(p); };
+  function blend(ctx, x0, y0, x1, y1, ...colours) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    colours.forEach((c, i) => g.addColorStop(i / (colours.length - 1), c));
+    return g;
+  }
+  function glow(ctx, x, y, r, stops) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    stops.forEach(([at, c]) => g.addColorStop(at, c));
+    return g;
+  }
+  function shadow(ctx, rx, strength = 0.4) {
+    ctx.save(); ctx.translate(0, -0.6); ctx.scale(1, 0.1);
+    ctx.fillStyle = glow(ctx, 0, 0, rx, [[0, `rgba(20,14,30,${strength})`], [0.65, `rgba(20,14,30,${strength * 0.7})`], [1, 'rgba(20,14,30,0)']]);
+    ctx.fillRect(-rx, -rx, rx * 2, rx * 2); ctx.restore();
+  }
+
+  // ---- food ----
+  // The bowl is drawn in cat units like the cat, and in two halves, so the cat's muzzle can dip in behind the front.
+  const BOWL = { rim: 9.4, lip: 2, height: 7.2, foot: 6.8 };
+  const bowlSide = path((p) => {
+    const { rim, height, foot } = BOWL;
+    p.moveTo(-rim, -height); p.bezierCurveTo(-rim + 0.1, -2.6, -foot - 0.9, -1.4, -foot, -0.6); p.quadraticCurveTo(0, 0.55, foot, -0.6);
+    p.bezierCurveTo(foot + 0.9, -1.4, rim - 0.1, -2.6, rim, -height); p.ellipse(0, -height, rim, BOWL.lip, 0, 0, Math.PI); p.closePath();
+  });
+  const GLAZE = '#3f9fa0';
+
+  function bowlBack(ctx) {
+    const { rim, lip, height } = BOWL, mouth = oval(0, -height, rim, lip);
+    stroke(ctx, bowlSide, LINE, 1); stroke(ctx, mouth, LINE, 1);
+    fill(ctx, mouth, mix(GLAZE, '#ffffff', 0.35));
+    fill(ctx, oval(0, -height + 0.12, rim - 0.85, lip - 0.45), blend(ctx, 0, -height - lip, 0, -height + lip, '#a9988a', '#f3e9da'));
+  }
+  function bowlFront(ctx) {
+    const { rim, lip, height } = BOWL;
+    // The side of the bowl below the near edge of its mouth.
+    fill(ctx, bowlSide, blend(ctx, -rim, 0, rim, 0, mix(GLAZE, '#ffffff', 0.12), mix(GLAZE, '#ffffff', 0.28), GLAZE, mix(GLAZE, '#123a4a', 0.38)));
+    ctx.save(); ctx.clip(bowlSide);
+    ctx.fillStyle = blend(ctx, 0, -3.4, 0, 0, 'rgba(12,42,56,0)', 'rgba(12,42,56,0.42)'); ctx.fillRect(-11, -4, 22, 5);
+    stroke(ctx, path((p) => p.ellipse(0, -height + 0.95, rim + 0.1, lip, 0, 0, Math.PI)), 'rgba(255,255,255,0.45)', 0.5);
+    ctx.globalAlpha = 0.5; fill(ctx, oval(-6.3, -3.8, 0.55, 1.7, 0.22), '#ffffff'); ctx.globalAlpha = 1;
+    ctx.translate(0.2, -2.55); // a paw print
+    fill(ctx, path((p) => { p.ellipse(0, 0.35, 1.25, 0.95, 0, 0, TAU); for (const [x, y] of [[-1.5, -0.55], [-0.55, -1.25], [0.55, -1.25], [1.5, -0.55]]) { p.moveTo(x + 0.5, y); p.ellipse(x, y, 0.46, 0.58, x * 0.18, 0, TAU); } }), '#fbf1de');
+    ctx.restore();
+    // The rolled lip along the front.
+    const edge = path((p) => { p.ellipse(0, -height, rim, lip, 0, 0, Math.PI); p.ellipse(0, -height, rim - 0.8, lip - 0.42, 0, Math.PI, 0, true); p.closePath(); });
+    fill(ctx, edge, mix(GLAZE, '#ffffff', 0.45)); stroke(ctx, path((p) => p.ellipse(0, -height, rim, lip, 0, 0, Math.PI)), 'rgba(30,60,72,0.35)', 0.3);
+    stroke(ctx, path((p) => { p.moveTo(-rim, -height); p.bezierCurveTo(-rim + 0.1, -2.6, -BOWL.foot - 0.9, -1.4, -BOWL.foot, -0.6); p.quadraticCurveTo(0, 0.55, BOWL.foot, -0.6); p.bezierCurveTo(BOWL.foot + 0.9, -1.4, rim - 0.1, -2.6, rim, -height); }), LINE, 0.55);
+  }
+
+  // Crunchy biscuits heaped in rows, back to front; the heap sinks as they go. Little fish, rings and stars.
+  const BISCUITS = [];
+  [[-1.1, 6.6, 8, 0], [-0.5, 7.4, 9, 0], [0.1, 7.6, 9, 0], [-0.9, 5.2, 7, 1], [-0.3, 5.7, 7, 1], [-0.7, 3.6, 5, 2], [-0.2, 3.4, 4, 2], [-0.5, 1.5, 3, 3]].forEach(([depth, reach, count, layer]) => {
+    for (let i = 0; i < count; i++) {
+      const n = BISCUITS.length, x = lerp(-reach, reach, count > 1 ? i / (count - 1) : 0.5) + (hash(n) - 0.5) * 0.9;
+      BISCUITS.push({ x, y: depth - layer * 1.25 + (x / 8) ** 2 * 0.5 + (hash(n + 40) - 0.5) * 0.4, layer, turn: hash(n + 80) * TAU, kind: n % 3, tint: hash(n + 120), rank: layer + hash(n + 160) * 0.9 });
+    }
+  });
+  const EATEN = [...BISCUITS].sort((a, b) => b.rank - a.rank);
+  EATEN.forEach((b, i) => { b.order = i / EATEN.length; }); // the top of the heap goes first
+  const shapes = [
+    path((p) => { p.ellipse(0.12, 0, 1, 0.62, 0, 0, TAU); p.moveTo(-0.6, 0); p.lineTo(-1.45, -0.62); p.lineTo(-1.2, 0); p.lineTo(-1.45, 0.62); p.closePath(); }),
+    path((p) => { p.ellipse(0, 0, 0.98, 0.86, 0, 0, TAU); }),
+    path((p) => { for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.68 : 1.16, a = i / 10 * TAU; if (i) p.lineTo(r * Math.cos(a), r * Math.sin(a)); else p.moveTo(r, 0); } p.closePath(); }),
+  ];
+  function biscuit(ctx, x, y, b) {
+    const base = [mix('#c5793a', '#a75a2a', b.tint), mix('#8f4a2b', '#7a3b26', b.tint), mix('#e0a552', '#cf8a3c', b.tint)][b.kind];
+    ctx.save(); ctx.translate(x, y); ctx.rotate(b.turn); ctx.lineJoin = 'round';
+    stroke(ctx, shapes[b.kind], '#4b2a22', 0.62); fill(ctx, shapes[b.kind], base);
+    ctx.rotate(-b.turn);
+    fill(ctx, oval(0.1, 0.32, 0.72, 0.3), 'rgba(70,28,14,0.28)'); fill(ctx, oval(-0.2, -0.3, 0.48, 0.22, -0.3), 'rgba(255,226,170,0.62)');
+    ctx.rotate(b.turn);
+    if (b.kind === 1) fill(ctx, oval(0, 0, 0.26, 0.23), '#4b2a22'); else if (b.kind === 0) fill(ctx, oval(0.62, -0.12, 0.13, 0.13), '#4b2a22');
+    ctx.restore();
+  }
+  function kibble(ctx, level, age) {
+    for (const b of BISCUITS) {
+      if (b.order < 1 - level) continue;
+      // Poured in from above, each biscuit landing with a tiny bounce.
+      const land = age - 0.12 - (1 - b.order) * 0.75, fall = clamp(-land / 0.3, 0, 1), hop = land > 0 && land < 0.18 ? Math.sin(land / 0.18 * Math.PI) * 0.8 : 0;
+      if (fall >= 1) continue;
+      ctx.globalAlpha = Math.min(1, (1 - fall) * 4);
+      biscuit(ctx, b.x * (1 - fall * 0.5), -BOWL.height + b.y - fall * fall * 16 - hop, { ...b, turn: b.turn + fall * 5 });
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Two whole sardines, heads and tails over the edge. The cat eats one, then the other, down to the bones.
+  const fishBody = path((p) => { p.moveTo(8.6, 0.1); p.bezierCurveTo(6.4, -2.7, 0.5, -3, -5.6, -0.55); p.lineTo(-5.6, 0.65); p.bezierCurveTo(0, 2.6, 6.6, 2.4, 8.6, 0.1); p.closePath(); });
+  const fishTail = path((p) => { p.moveTo(-5, 0); p.quadraticCurveTo(-7.4, -0.8, -9.2, -2.9); p.quadraticCurveTo(-8.4, -0.2, -9, 2.6); p.quadraticCurveTo(-7.2, 1, -5, 0.2); p.closePath(); });
+  const fishFin = path((p) => { p.moveTo(2.2, -2.3); p.quadraticCurveTo(0.6, -4.1, -1.7, -3.7); p.quadraticCurveTo(-1.1, -2.5, -1.6, -1.7); p.closePath(); });
+  function sardine(ctx, x, y, turn, left) {
+    if (left <= 0.02) return bones(ctx, x, y, turn);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(turn); ctx.lineJoin = 'round';
+    if (left < 0.98) bones(ctx, 0, 0, 0);
+    // Bites work back from behind the head towards the tail, leaving a ragged edge.
+    const bitten = path((p) => {
+      if (left >= 0.98) { p.rect(-14, -12, 28, 24); return; }
+      const cut = lerp(-5.2, 4.4, left);
+      p.rect(5, -12, 9, 24); p.moveTo(-14, -12); p.lineTo(cut, -12); p.lineTo(cut, -3.2);
+      for (const y of [-3.2, -1.4, 0.4]) p.quadraticCurveTo(cut - 1.7, y + 0.9, cut, y + 1.8);
+      p.lineTo(cut, 12); p.lineTo(-14, 12); p.closePath();
+    });
+    ctx.save(); ctx.clip(bitten);
+    for (const part of [fishTail, fishFin, fishBody]) stroke(ctx, part, LINE, 0.95);
+    fill(ctx, fishTail, blend(ctx, -9, 0, -5, 0, '#41607c', '#6f93ab')); fill(ctx, fishFin, '#557a96');
+    fill(ctx, fishBody, blend(ctx, 0, -2.6, 0, 2.2, '#33597a', '#5f8fb0', '#c9dbe2', '#f4f3ea'));
+    ctx.save(); ctx.clip(fishBody);
+    for (let i = 0; i < 6; i++) stroke(ctx, path((p) => { const sx = 3 - i * 1.5; p.moveTo(sx, -2.9); p.quadraticCurveTo(sx - 1, -1.9, sx - 0.3, -0.9); }), 'rgba(28,54,78,0.65)', 0.55);
+    for (let i = 0; i < 14; i++) stroke(ctx, path((p) => p.arc(3.4 - (i % 7) * 1.35, 0.1 + Math.floor(i / 7) * 0.8, 0.52, 0.6, 2.5)), 'rgba(255,255,255,0.75)', 0.2);
+    stroke(ctx, path((p) => { p.moveTo(6.6, -1.1); p.quadraticCurveTo(1, -2.4, -5, -0.4); }), 'rgba(255,255,255,0.5)', 0.4);
+    ctx.restore();
+    stroke(ctx, path((p) => { p.moveTo(5.1, -1.9); p.quadraticCurveTo(4.1, 0, 5, 1.6); }), 'rgba(38,52,74,0.8)', 0.4);
+    stroke(ctx, path((p) => { p.moveTo(8.4, 0.35); p.quadraticCurveTo(7.6, 0.75, 7, 0.55); }), LINE, 0.35);
+    fill(ctx, oval(6.55, -0.62, 0.72, 0.72), '#fbf6e2'); fill(ctx, oval(6.65, -0.58, 0.42, 0.42), '#1f2430'); fill(ctx, oval(6.5, -0.76, 0.15, 0.15), '#ffffff');
+    ctx.restore(); ctx.restore();
+  }
+  function bones(ctx, x, y, turn) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(turn); ctx.lineCap = ctx.lineJoin = 'round';
+    const spine = path((p) => { p.moveTo(4.6, -0.1); p.quadraticCurveTo(0, -0.7, -6, 0); for (let i = 0; i < 5; i++) { const bx = 3 - i * 1.75, h = 1.7 - i * 0.2; p.moveTo(bx + 0.3, -0.35 - h); p.quadraticCurveTo(bx - 0.4, -0.3, bx + 0.3, -0.3 + h); } p.moveTo(-6, 0); p.lineTo(-8.4, -1.9); p.moveTo(-6, 0); p.lineTo(-8.4, 1.7); });
+    const head = path((p) => { p.moveTo(8.4, 0.2); p.quadraticCurveTo(6.8, -2.1, 4.6, -1.7); p.quadraticCurveTo(4, 0, 4.7, 1.5); p.quadraticCurveTo(7, 1.7, 8.4, 0.2); p.closePath(); });
+    stroke(ctx, spine, LINE, 1.25); stroke(ctx, head, LINE, 0.95); stroke(ctx, spine, '#fff7e4', 0.62); fill(ctx, head, blend(ctx, 0, -2, 0, 1.6, '#fffaf0', '#e6d8bf'));
+    stroke(ctx, path((p) => { p.moveTo(6, -0.9); p.lineTo(6.9, -0.1); p.moveTo(6.9, -0.9); p.lineTo(6, -0.1); }), LINE, 0.34);
+    ctx.restore();
+  }
+  function fishDinner(ctx, level, age) {
+    const drop = (at) => { const t = clamp((age - at) / 0.32, 0, 1); return -(1 - t * t) * 18 - (t === 1 ? Math.max(0, Math.sin(clamp((age - at - 0.32) / 0.2, 0, 1) * Math.PI)) * 0.9 : 0); };
+    if (age > 0.1) sardine(ctx, -0.6, -BOWL.height - 1.5 + drop(0.1), -0.13, clamp(level * 2 - 1, 0, 1));
+    if (age > 0.3) sardine(ctx, 0.9, -BOWL.height - 0.1 + drop(0.3), 0.1, clamp(level * 2, 0, 1));
+  }
+
+  // Salmon in jelly: glossy flaked chunks piled up in gravy, still warm, with a sprig of cat grass on top.
+  const CHUNKS = [[-5.2, -0.5, 2.3, 0], [-1.9, -0.9, 2.5, 0], [1.9, -0.8, 2.5, 0], [5.2, -0.4, 2.3, 0], [-3.6, 0.2, 2.4, 0], [0.2, 0.3, 2.5, 0], [3.8, 0.2, 2.3, 0], [-2.9, -2.2, 2.4, 1], [0.6, -2.5, 2.5, 1], [3.4, -1.9, 2.1, 1], [-0.6, -3.8, 2, 2]]
+    .map(([x, y, r, layer], i, all) => ({ x, y, r, turn: (hash(i + 7) - 0.5) * 0.9, order: (all.length - 1 - i) / all.length }));
+  function salmon(ctx, level, age, t) {
+    const pour = ease(clamp(age / 0.7, 0, 1)), depth = Math.min(1, level * 1.6);
+    if (level > 0.01) {
+      const gravy = oval(0, -BOWL.height + 0.25 - depth * 0.35, (BOWL.rim - 1.1) * lerp(0.75, 1, depth) * pour, (BOWL.lip - 0.5) * pour + 0.05);
+      fill(ctx, gravy, blend(ctx, 0, -BOWL.height - 1.6, 0, -BOWL.height + 1.8, '#7d3d25', '#b96a38'));
+    }
+    CHUNKS.forEach((c, i) => {
+      const land = clamp((age - 0.25 - i * 0.05) / 0.25, 0, 1);
+      if (land <= 0 || c.order < 1 - level) return;
+      const squash = 1 + Math.sin(land * Math.PI) * 0.16;
+      ctx.save(); ctx.translate(c.x, -BOWL.height + c.y - (1 - land * land) * 12); ctx.rotate(c.turn); ctx.scale(squash, 1 / squash); ctx.lineJoin = 'round';
+      const s = c.r, chunk = path((p) => { p.moveTo(-s, 0.35 * s); p.quadraticCurveTo(-s * 1.02, -0.55 * s, -0.45 * s, -0.72 * s); p.quadraticCurveTo(0.35 * s, -0.9 * s, 0.88 * s, -0.42 * s); p.quadraticCurveTo(1.12 * s, 0.25 * s, 0.6 * s, 0.6 * s); p.quadraticCurveTo(-0.3 * s, 0.82 * s, -s, 0.35 * s); p.closePath(); });
+      stroke(ctx, chunk, '#6b2f2a', 0.7); fill(ctx, chunk, blend(ctx, 0, -s * 0.8, 0, s * 0.7, '#ffb08f', '#f58a66', '#d9633f'));
+      ctx.save(); ctx.clip(chunk);
+      for (let k = -1; k <= 2; k++) stroke(ctx, path((p) => { p.moveTo((k * 0.55 - 0.35) * s, s); p.quadraticCurveTo((k * 0.55 + 0.05) * s, 0, (k * 0.55 - 0.45) * s, -s); }), 'rgba(255,232,214,0.85)', 0.34);
+      fill(ctx, oval(-0.2 * s, -0.5 * s, 0.42 * s, 0.13 * s, -0.12), 'rgba(255,255,255,0.75)');
+      ctx.restore(); ctx.restore();
+    });
+    if (level > 0.86 && age > 0.95) { // the garnish
+      const grow = ease(clamp((age - 0.95) / 0.25, 0, 1));
+      ctx.save(); ctx.translate(-0.4, -BOWL.height - 5); ctx.scale(grow, grow);
+      for (const [turn, l] of [[-0.75, 2.2], [0.1, 2.9], [0.8, 2.1]]) { ctx.save(); ctx.rotate(turn); const leaf = path((p) => { p.moveTo(0, 0.4); p.quadraticCurveTo(-0.95, -l * 0.5, 0, -l); p.quadraticCurveTo(0.95, -l * 0.5, 0, 0.4); }); stroke(ctx, leaf, '#28492b', 0.6); fill(ctx, leaf, blend(ctx, 0, -l, 0, 0, '#9fd468', '#4f9a45')); ctx.restore(); }
+      ctx.restore();
+    }
+    if (level > 0.12 && age > 0.8) for (let i = 0; i < 3; i++) { // steam
+      const life = fract(t * 0.32 + i / 3), x = -3.6 + i * 3.6, y = -BOWL.height - 4.5 - life * 8;
+      ctx.lineCap = 'round';
+      stroke(ctx, path((p) => { p.moveTo(x + Math.sin(life * 5 + i) * 0.7, y); p.bezierCurveTo(x + 1.3, y - 1.4, x - 1.3, y - 2.6, x + Math.sin(life * 4 + i) * 0.9, y - 4); }), `rgba(255,255,255,${0.42 * Math.sin(life * Math.PI)})`, 0.85);
+    }
+  }
+
+  // food: { x, y, food (helpings left, of 5), bite (0–1 through this helping), kind of meal, age, scale }.
+  // `front` draws only the part of the bowl nearest the viewer, to go over a cat that is eating from it.
+  function meal(ctx, b, scale, t, { front = false } = {}) {
+    const still = reducedMotion.matches, age = still ? 9 : b.age ?? 9, now = still ? 0 : t, level = clamp((b.food - (b.bite || 0)) / 5, 0, 1);
+    const pop = age < 0.28 ? 1 + Math.sin(age / 0.28 * Math.PI) * 0.14 : 1, rise = ease(clamp(age / 0.14, 0, 1)), fade = b.kind === 'bowl' ? clamp(b.life, 0, 1) : 1;
+    ctx.save(); ctx.translate(Math.round(b.x), Math.round(b.y)); ctx.scale(scale / pop * lerp(0.5, 1, rise), scale * pop * lerp(0.5, 1, rise)); ctx.globalAlpha = fade;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    if (front) { if (b.meal !== 'fish') bowlFront(ctx); }
+    else {
+      shadow(ctx, 11.5);
+      bowlBack(ctx);
+      if (b.meal === 'fish') { bowlFront(ctx); fishDinner(ctx, level, age); } else { (b.meal === 'salmon' ? salmon : kibble)(ctx, level, age, now); ctx.globalAlpha = fade; bowlFront(ctx); }
+      if (b.kind === 'bowl' && !still) for (let i = 0; i < 3; i++) { // licked clean
+        const life = clamp((3.2 - b.life) * 1.6 - i * 0.35, 0, 1), s = Math.sin(life * Math.PI) * 1.5, x = [-6.5, 7.6, 1.5][i], y = [-9, -8.4, -11][i];
+        if (s > 0.02) fill(ctx, path((p) => { p.moveTo(x, y - s); p.quadraticCurveTo(x, y, x + s, y); p.quadraticCurveTo(x, y, x, y + s); p.quadraticCurveTo(x, y, x - s, y); p.quadraticCurveTo(x, y, x, y - s); }), '#fff4c2');
+      }
+    }
+    ctx.restore();
+  }
+  // Crumbs flying up from the bowl as the cat munches.
+  function crumbs(ctx, b, scale, t) {
+    if (reducedMotion.matches) return;
+    const colour = { fish: ['#c9dbe2', '#8fb2c6'], salmon: ['#f58a66', '#ffb08f'] }[b.meal] || ['#c5793a', '#e0a552'];
+    ctx.save(); ctx.translate(Math.round(b.x), Math.round(b.y)); ctx.scale(scale, scale);
+    for (let i = 0; i < 6; i++) {
+      const beat = t / 1.25 - i * 0.045, n = Math.floor(beat) * 6 + i, life = (fract(beat) - 0.12) / 0.4;
+      if (life <= 0 || life >= 1) continue;
+      const side = hash(n) < 0.5 ? -1 : 1, x = side * (4 + life * (4 + 5 * hash(n + 3))), y = -BOWL.height - 1.5 - Math.sin(Math.min(1, life * 1.15) * Math.PI) * (2.5 + 3 * hash(n + 5)) + life * life * 4;
+      ctx.globalAlpha = Math.min(1, (1 - life) * 3); const r = 0.35 + 0.35 * hash(n + 9);
+      const crumb = oval(x, y, r, r * 0.8, life * 6); stroke(ctx, crumb, 'rgba(75,42,34,0.8)', 0.3); fill(ctx, crumb, colour[i % 2]);
+    }
+    ctx.restore();
+  }
+
+  // ---- toys ----
+  function yarn(ctx, y, radius) {
+    const r = radius, still = reducedMotion.matches, roll = still ? 0 : (y.roll || 0);
+    ctx.save(); ctx.translate(y.x, y.y); ctx.lineCap = 'round';
+    if (y.vy === 0) shadow(ctx, r * 1.1, 0.42);
+    ctx.save(); ctx.lineJoin = 'round'; // the loose end trails behind along the floor
+    const lift = y.vy === 0 ? 0 : 1, away = (y.lead ?? -1), thread = path((p) => { p.moveTo(away * r * 0.5, -r * 0.35); p.bezierCurveTo(away * r * 1.1, -1.4 - lift * 5, away * r * 1.15, -r * 0.75 - lift * 4, away * r * 1.5, -1.6 - lift * 2); });
+    stroke(ctx, thread, '#8e1f35', 2.6); stroke(ctx, thread, '#e4566a', 1.4); ctx.restore();
+    ctx.translate(0, -r);
+    const ball = oval(0, 0, r - 0.8, r - 0.8);
+    stroke(ctx, ball, '#6f1a30', 1.6); fill(ctx, ball, '#d9364f');
+    ctx.save(); ctx.clip(ball); ctx.rotate(roll);
+    for (const [turn, colour] of [[0.2, '#f27786'], [2.3, '#a8203a'], [4.3, '#ef6a7b']]) { // wound in bands, each a few strands wide
+      ctx.save(); ctx.rotate(turn);
+      for (let i = -2; i <= 2; i++) stroke(ctx, path((p) => p.ellipse(-r * 0.75, 0, r * (0.72 + i * 0.17), r * 1.15, 0, -1.25, 1.25)), i % 2 ? '#8e1f35' : colour, i % 2 ? 0.7 : 1.25);
+      ctx.restore();
+    }
+    ctx.restore();
+    fill(ctx, ball, glow(ctx, -r * 0.35, -r * 0.42, r * 1.7, [[0, 'rgba(255,235,230,0.5)'], [0.3, 'rgba(255,200,200,0.08)'], [0.62, 'rgba(70,0,30,0.08)'], [1, 'rgba(60,0,30,0.55)']]));
+    ctx.restore();
+  }
+  function cup(ctx, c) {
+    ctx.save(); ctx.translate(c.x, c.y); ctx.lineJoin = 'round';
+    if (!c.falling) shadow(ctx, 12, 0.38);
+    else { ctx.translate(0, -10); ctx.rotate(clamp(c.vy / 700, 0, 1) * 2.2); ctx.translate(0, 10); }
+    const handle = path((p) => p.ellipse(9, -10.5, 4.6, 4.8, 0, -1.5, 1.6)), mug = path((p) => { p.moveTo(-9, -20); p.lineTo(-8.2, -3); p.quadraticCurveTo(-8, -0.6, -5.4, -0.6); p.lineTo(5.4, -0.6); p.quadraticCurveTo(8, -0.6, 8.2, -3); p.lineTo(9, -20); p.closePath(); });
+    stroke(ctx, handle, LINE, 4.6); stroke(ctx, handle, '#e9e2d8', 2.4);
+    stroke(ctx, mug, LINE, 2.2); fill(ctx, mug, blend(ctx, -9, 0, 9, 0, '#ffffff', '#f6f0e6', '#cfc4b8'));
+    ctx.save(); ctx.clip(mug); ctx.fillStyle = '#e07a5f'; ctx.fillRect(-10, -9.5, 20, 3.2); ctx.fillStyle = '#7fb7be'; ctx.fillRect(-10, -5.6, 20, 1.6); ctx.fillStyle = 'rgba(60,40,50,0.12)'; ctx.fillRect(4.6, -20, 6, 20); ctx.restore();
+    const top = oval(0, -20, 9, 2.4); stroke(ctx, top, LINE, 1.6); fill(ctx, top, '#fffdf8');
+    if (!c.falling) fill(ctx, oval(0, -19.7, 7.2, 1.5), blend(ctx, -7, 0, 7, 0, '#5b3422', '#8a5636'));
+    ctx.restore();
+  }
+  // A smashed cup: bits of china skitter out from a puddle of coffee and fade away.
+  function smash(ctx, s) {
+    const age = 3 - s.life, out = ease(clamp(age / 0.45, 0, 1));
+    ctx.save(); ctx.translate(s.x, s.y); ctx.globalAlpha = clamp(s.life, 0, 1); ctx.lineJoin = 'round';
+    fill(ctx, oval(0, -1.4, 22 * out, 1.5), '#6b3f29'); fill(ctx, oval(-5 * out, -1.8, 8 * out, 0.5), 'rgba(255,230,200,0.45)');
+    for (let i = 0; i < 8; i++) {
+      const way = (i - 3.5) / 3.5, h = 4.5 + hash(i) * 4, hop = Math.abs(Math.sin(Math.min(1, age / 0.45) * Math.PI)) * (8 + 12 * hash(i + 4));
+      ctx.save(); ctx.translate(way * 27 * out, -h * 0.42 - hop); ctx.rotate(way * 1.2 + (1 - out) * 6 * way);
+      const bit = path((p) => { p.moveTo(-h * 0.55, h * 0.4); p.lineTo(-h * 0.15, -h * 0.5); p.lineTo(h * 0.5, -h * 0.1); p.lineTo(h * 0.35, h * 0.4); p.closePath(); });
+      stroke(ctx, bit, LINE, 1.6); fill(ctx, bit, i % 3 ? '#f6f0e6' : '#e07a5f'); ctx.restore();
+    }
+    ctx.restore();
+  }
+  function laser(ctx, x, y, t) {
+    const pulse = reducedMotion.matches ? 1 : 1 + Math.sin(t * 9) * 0.08, r = 17 * pulse;
+    ctx.fillStyle = glow(ctx, x, y, r, [[0, 'rgba(255,255,255,1)'], [0.14, 'rgba(255,190,190,1)'], [0.3, 'rgba(255,24,40,0.95)'], [0.5, 'rgba(255,0,30,0.4)'], [1, 'rgba(255,0,30,0)']]);
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  return { MENU, BOWL, meal, crumbs, yarn, cup, smash, laser };
+})();

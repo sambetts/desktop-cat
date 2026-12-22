@@ -1,4 +1,4 @@
-// Prototype cat designs from the cute-cat redesign; Kitten became the app's cat (renderer/pixel-cat.js), the rest are kept for later.
+// Prototype cat designs from the cute-cat redesign; Kitten was the app's pixel-art cat until it was redrawn (renderer/cat-art.js), the rest are kept for later.
 // Open index.html in a browser to see them animated. Each design draws a few poses in sprite pixels: origin at the feet, facing right.
 const catDesigns = (() => {
   const mirror = (rows) => rows.map((r) => r + [...r.slice(0, -1)].reverse().join('')); // odd width, centre column shared

@@ -27,7 +27,7 @@ legend{padding:0}
 .card:has(input:checked){border-color:var(--accent-strong);background:#fdf3e7}
 .card:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
 .card label{margin:0;padding:8px 8px 6px;cursor:pointer;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;flex:1}
-.card canvas{width:112px;height:88px;image-rendering:pixelated}
+.card canvas{width:112px;height:88px}
 .card .name{font-weight:600}
 .card .desc{font-size:12px;color:var(--muted)}
 .card .tag{display:none;font-size:11px;font-weight:600;color:#fff;background:var(--accent-strong);border-radius:999px;padding:1px 8px;margin-top:3px}
@@ -41,7 +41,7 @@ dialog{border:1px solid var(--line);border-radius:12px;padding:18px 20px;width:m
 dialog::backdrop{background:rgba(20,16,24,.45)}
 dialog h2{margin:0 0 10px}
 .previews{display:flex;gap:8px;margin-bottom:6px}
-.previews canvas{width:50%;height:96px;border-radius:8px;image-rendering:pixelated}
+.previews canvas{width:50%;height:96px;border-radius:8px}
 #previewSit{background:#f5eee1}#previewWalk{background:#202735}
 .fields input[type=text],.fields select{width:100%;font:inherit;padding:5px 8px;border:1px solid #b9b2a8;border-radius:6px}
 .colours{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px}
@@ -108,7 +108,8 @@ input[type=color]{width:36px;height:28px;padding:0 2px;border:1px solid #b9b2a8;
 </dialog>
 
 <script src="coats.js"></script>
-<script src="pixel-cat.js"></script>
+<script src="cat-motion.js"></script>
+<script src="cat-art.js"></script>
 <script>
 const LEVELS = ['Ignore everything', 'Aloof', 'Curious', 'Playful', 'Play with everything'];
 const SIZES = ['Tiny', 'Small', 'Normal', 'Large', 'Huge', 'Giant'];
@@ -116,12 +117,12 @@ const $ = (id) => document.getElementById(id);
 let settings = null, galleryKey = null, draft = null, previewFrame = 0;
 
 const dpr = () => window.devicePixelRatio || 1;
-// Draws a cat crisply at whole device pixels into a canvas shown at `width`×`height` CSS pixels.
+// Draws a cat into a canvas shown at `width`×`height` CSS pixels, with a pixel for every device pixel.
 function drawCat(canvas, coat, pose, width, height, cssScale) {
-  const ratio = dpr(), scale = Math.max(1, Math.round(cssScale * ratio));
+  const ratio = dpr(), scale = cssScale * ratio;
   canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
   const ctx = canvas.getContext('2d');
-  pixelCat.drawCoat(ctx, { x: canvas.width / 2, y: canvas.height - Math.round(6 * ratio), dir: 1, state: 'sit', t: 1, vx: 0, vy: 0, air: false, swat: 0, ...pose }, coat, scale);
+  catArt.drawCoat(ctx, { x: canvas.width / 2, y: canvas.height - Math.round(6 * ratio), dir: 1, state: 'sit', t: 1, vx: 0, vy: 0, air: false, swat: 0, ...pose, vx: (pose.vx || 0) * scale }, coat, scale);
 }
 function setStatus(message, error = false) { $('status').textContent = message; $('status').classList.toggle('error', error); }
 
@@ -238,7 +239,7 @@ function animatePreview() {
   if (!$('builder').open) return;
   const coat = { palette: draft.palette, points: draft.points || undefined }, t = performance.now() / 1000;
   drawCat($('previewSit'), coat, { t }, $('previewSit').clientWidth || 220, 96, 2);
-  drawCat($('previewWalk'), coat, { state: 'walk', vx: 60, t, dir: 1 }, $('previewWalk').clientWidth || 220, 96, 2);
+  drawCat($('previewWalk'), coat, { state: 'walk', vx: 22, t, dir: 1 }, $('previewWalk').clientWidth || 220, 96, 2);
   previewFrame = requestAnimationFrame(animatePreview);
 }
 $('startFrom').onchange = () => startFrom(catCoats.find($('startFrom').value, settings.customCats));

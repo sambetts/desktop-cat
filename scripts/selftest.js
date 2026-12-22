@@ -78,35 +78,36 @@ require('../main.js');
 function checkSprites(scale = 3) {
   const s = scale, image = document.createElement('canvas');
   image.width = 72 * s; image.height = 54 * s;
-  const pixels = image.getContext('2d');
-  const render = (overrides = {}) => {
+  const pixels = image.getContext('2d', { willReadFrequently: true });
+  const render = (overrides = {}, options) => {
     pixels.clearRect(0, 0, image.width, image.height);
-    pixelCat.draw(pixels, { x: 36 * s, y: 50 * s, t: 0, state: 'sit', vx: 0, vy: 0, dir: 1, air: false, swat: 0, ...overrides });
+    catArt.draw(pixels, { x: 36 * s, y: 50 * s, t: 0, state: 'sit', vx: 0, vy: 0, dir: 1, air: false, swat: 0, ...overrides }, options);
     return pixels.getImageData(0, 0, image.width, image.height).data;
   };
   const same = (a, b) => a.every((v, i) => v === b[i]);
   const right = render(), left = render({ dir: -1 });
-  let mirrored = true;
+  // Smooth edges may round differently either way round, but nothing may move or change colour.
+  let unmirrored = 0;
   for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
-    for (let c = 0; c < 4; c++) {
-      if (right[(y * image.width + x) * 4 + c] !== left[(y * image.width + image.width - 1 - x) * 4 + c]) mirrored = false;
-    }
+    const a = (y * image.width + x) * 4, b = (y * image.width + image.width - 1 - x) * 4;
+    if ([0, 1, 2].some((c) => Math.abs(right[a + c] * right[a + 3] - left[b + c] * left[b + 3]) > 48 * 255)) unmirrored++;
   }
-  if (!mirrored) throw new Error('Facing left must mirror the sprite without changing its pixels');
+  if (unmirrored > 4 * s) throw new Error(`Facing left must mirror the cat (${unmirrored} pixels differ)`);
   if (!same(right, render({ x: 36 * s + 0.25, y: 50 * s + 0.25 }))) throw new Error('Fractional movement must snap to whole pixels');
   if (same(render({ state: 'walk', vx: 60 }), render({ state: 'walk', vx: 60, t: 0.125 }))) throw new Error('Walking must animate');
   const climb = { state: 'climb', vy: -60, x: 53 * s, y: 52 * s };
   if (same(render(climb), render({ ...climb, t: 0.125 }))) throw new Error('Climbing must animate');
 
   const poses = [
-    ['Sitting', {}], ['Walking', { state: 'walk', vx: 60 }], ['Next step', { state: 'walk', vx: 60, t: 0.125 }],
+    ['Sitting', {}], ['Walking', { state: 'walk', vx: 20 * s }], ['Next step', { state: 'walk', vx: 20 * s, t: 0.125 }],
     ['Jumping', { state: 'jump', air: true, vy: -200 }], ['Stretching', { state: 'stretch' }],
     ['Grooming', { state: 'lick' }], ['Sleeping', { state: 'sleep' }], ['Smug', { state: 'smug' }],
     ['Swatting', { swat: 0.4 }], ['Eating', { state: 'eat' }], ['Climbing', climb],
-    ['Stalking', { state: 'stalk', vx: 30 }], ['Wiggling', { state: 'ready', t: 0.1 }], ['Loafing', { state: 'loaf' }],
+    ['Stalking', { state: 'stalk', vx: 10 * s }], ['Wiggling', { state: 'ready', t: 0.1 }], ['Loafing', { state: 'loaf' }],
     ['Kneading', { state: 'settle', stateTime: 1.5 }], ['Yawning', { state: 'stretch', stateTime: 1 }],
     ['Slow blink', { blink: 0.7 }], ['Chattering', { watch: true, t: 0.125, look: { x: 0, y: -400 } }],
-    ['Watching', { look: { x: -200, y: -300 } }],
+    ['Watching', { look: { x: -200, y: -300 } }], ['Trotting', { state: 'walk', vx: 75 * s }], ['Galloping', { state: 'zoom', vx: 170 * s }],
+    ['Landing', { state: 'jump', air: true, vy: 200 * s }], ['Turning round', { state: 'settle', stateTime: 0.2 }],
     ['Batting', { state: 'bat', paw: { x: 20 * s, y: -10 * s } }], ['Paw raised', { state: 'bat', paw: { x: 18 * s, y: -26 * s } }],
   ];
   const atlas = document.createElement('canvas');
@@ -114,41 +115,36 @@ function checkSprites(scale = 3) {
   const sheet = atlas.getContext('2d');
   const unique = new Set();
   for (const [i, [label, pose]] of poses.entries()) {
-    const data = render(pose);
-    let drawn = 0;
-    for (let p = 3; p < data.length; p += 4) {
-      if (data[p] !== 0 && data[p] !== 255) throw new Error(`${label}: sprite edges must not be blurred`);
-      if (data[p]) drawn++;
-    }
-    if (drawn < 1000 * s * s / 9) throw new Error(`${label}: missing sprite`);
-    const box = pixelCat.box({ dir: 1, ...pose, x: pose.x ?? 36 * s, y: pose.y ?? 50 * s });
-    for (let p = 3; p < data.length; p += 4) {
-      const x = (p >> 2) % image.width, y = Math.floor((p >> 2) / image.width);
-      if (data[p] && pose.state !== 'sleep' && (x < box.left || x >= box.right || y < box.top || y >= box.bottom)) {
-        throw new Error(`${label}: sprite pixel (${x}, ${y}) is outside the box used to keep the cat on screen`);
+    const data = render(pose, { extras: false });
+    let drawn = 0, solid = 0;
+    for (let p = 3; p < data.length; p += 4) { if (data[p]) drawn++; if (data[p] === 255) solid++; }
+    if (solid < 1000 * s * s / 9) throw new Error(`${label}: missing sprite`);
+    const seen = new Uint8Array(image.width * image.height), pending = [data.findIndex((v, i) => i % 4 === 3 && v) >> 2];
+    let connected = 0;
+    while (pending.length) {
+      const p = pending.pop();
+      if (seen[p]) continue;
+      seen[p] = 1; connected++;
+      const x = p % image.width, y = Math.floor(p / image.width);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy, next = ny * image.width + nx;
+        if (nx >= 0 && nx < image.width && ny >= 0 && ny < image.height && !seen[next] && data[next * 4 + 3]) pending.push(next);
       }
     }
-    if (pose.state !== 'sleep') {
-      const seen = new Uint8Array(image.width * image.height), pending = [data.findIndex((v, i) => i % 4 === 3 && v) >> 2];
-      let connected = 0;
-      while (pending.length) {
-        const p = pending.pop();
-        if (seen[p]) continue;
-        seen[p] = 1; connected++;
-        const x = p % image.width, y = Math.floor(p / image.width);
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx, ny = y + dy, next = ny * image.width + nx;
-          if (nx >= 0 && nx < image.width && ny >= 0 && ny < image.height && !seen[next] && data[next * 4 + 3]) pending.push(next);
-        }
-      }
-      if (connected !== drawn) throw new Error(`${label}: limbs must stay connected to the cat`);
-      for (let y = 0; y < image.height; y += s) for (let x = 0; x < image.width; x += s) {
-        const start = (y * image.width + x) * 4;
-        for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) for (let c = 0; c < 4; c++) {
-          if (data[start + c] !== data[((y + dy) * image.width + x + dx) * 4 + c]) throw new Error(`${label}: broken pixel grid at ${s}x`);
+    if (connected !== drawn) throw new Error(`${label}: limbs must stay connected to the cat`);
+    // The cat is clipped to the box used to keep it on screen. All the way through every pose it must fit without
+    // the clip having anything to cut off (bar the faint edge of an outline).
+    const at = { x: pose.x ?? 36 * s, y: pose.y ?? 50 * s }, box = catArt.box({ dir: 1, ...pose, ...at });
+    for (let t = 0; t < 4.2; t += s === 3 ? 0.1 : 0.7) {
+      const loose = render({ ...pose, t, stateTime: (pose.stateTime || 0) + (pose.state === 'lick' ? t : t % 1) }, { clip: false });
+      for (let p = 3; p < loose.length; p += 4) {
+        const x = (p >> 2) % image.width, y = Math.floor((p >> 2) / image.width);
+        if (loose[p] > 100 && (x < box.left || x >= box.right || y < box.top || y >= box.bottom)) {
+          throw new Error(`${label} at ${t.toFixed(1)}s: pixel (${x}, ${y}) is outside the box used to keep the cat on screen`);
         }
       }
     }
+    render(pose);
     unique.add(image.toDataURL());
     const x = i % 5 * image.width, y = Math.floor(i / 5) * image.height;
     sheet.fillStyle = i % 2 ? '#202735' : '#f5eee1'; sheet.fillRect(x, y, image.width, image.height);
@@ -159,14 +155,87 @@ function checkSprites(scale = 3) {
   return { poses: poses.length, png: atlas.toDataURL('image/png').split(',')[1] };
 }
 
+// Moving like a cat: planted paws grip the floor, and no change of mind makes the cat jump from one pose to another.
+function checkMotion() {
+  const saved = { cat: { ...cat }, env, settings, toys }, s = catArt.scale, step = 1 / 60;
+  const joints = ['p', 'c', 'h', 'fn', 'ff', 'hn', 'hf'];
+  const pose = (extra) => Object.assign(cat, { x: 1500, y: 900, vx: 0, vy: 0, dir: 1, state: 'sit', stateTime: 0, dur: 1000, air: false, onWindow: false, ignoreWin: false, swat: 0,
+    climb: null, pounce: null, leap: null, look: null, blink: 0, bat: null, paw: null, pace: 0, rig: null, ...extra });
+  try {
+    env = { ...env, cursor: { x: -1, y: -1 }, active: null, typing: false, idle: 0, hour: 12, width: 6000, height: 1000, floors: [{ id: 1, primary: true, x0: 0, x1: 6000, top: 0, y: 900 }] };
+    toys = [];
+    let planted = 0;
+    for (const interest of [1, 3, 4]) {
+      settings = { ...settings, interest, nightSleep: false };
+      pose({ state: 'walk' });
+      for (let i = 0; i < 90; i++) update(step); // up to speed
+      const grip = {};
+      for (let i = 0; i < 180; i++) {
+        update(step);
+        const p = cat.rig.pose;
+        for (const paw of ['fn', 'ff', 'hn', 'hf']) {
+          if (p[`${paw}y`] < -0.001) { delete grip[paw]; continue; }
+          const x = cat.x + cat.dir * p[`${paw}x`] * s;
+          grip[paw] ??= x;
+          if (Math.abs(x - grip[paw]) > 0.4 * s) throw new Error(`A planted paw slid ${(Math.abs(x - grip[paw]) / s).toFixed(2)} units at interest ${interest}`);
+          planted++;
+        }
+      }
+    }
+    // Any behaviour can follow any other, mid-blend, facing either way.
+    const states = [{ state: 'walk', vx: 66 }, { state: 'sit' }, { state: 'zoom', vx: 500 }, { state: 'lick' }, { state: 'loaf' }, { state: 'jump', air: true, vy: -500 }, { state: 'sleep' }, { state: 'stretch' },
+      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 1.3 }, { state: 'smug' }, { state: 'sit', swat: 0.4 },
+      { state: 'bat', paw: { x: 20 * s, y: -10 * s } }, { state: 'sit', look: { x: -900, y: -500 } }];
+    let seed = 11, blended = 0;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    pose({}); catArt.animate(cat, step);
+    for (let change = 0; change < 160; change++) {
+      const next = states[Math.floor(random() * states.length)], hold = 3 + Math.floor(random() * 30);
+      pose({ ...next, vx: (next.vx || 0) * s / 3, vy: (next.vy || 0) * s / 3, t: cat.t, dir: random() < 0.5 ? -1 : 1, rig: cat.rig });
+      for (let i = 0; i < hold; i++) {
+        const last = cat.rig.pose;
+        cat.t += step; cat.stateTime += step; cat.swat = Math.max(0, cat.swat - step);
+        catArt.animate(cat, step);
+        for (const [k, v] of Object.entries(cat.rig.pose)) if (!Number.isFinite(v)) throw new Error(`${cat.state}: ${k} is ${v}`);
+        for (const j of joints) {
+          const moved = Math.hypot(cat.rig.pose[`${j}x`] - last[`${j}x`], cat.rig.pose[`${j}y`] - last[`${j}y`]);
+          if (moved > 6.5) throw new Error(`Changing to ${cat.state}: joint ${j} jumped ${moved.toFixed(1)} units in one frame`);
+        }
+        if (Math.abs(cat.rig.facing) > 1) throw new Error('Turning round must not overshoot');
+        blended++;
+      }
+      if (hold > 12 && cat.rig.facing !== cat.dir) throw new Error('The cat must finish turning round');
+    }
+    return { planted, blended };
+  } finally { Object.assign(cat, saved.cat); env = saved.env; settings = saved.settings; toys = saved.toys; }
+}
+
 // Runs a renderer check with the cat drawn at another size, restoring the size afterwards.
 const atScale = (scale, check, ...args) => `(() => {
-  const previous = pixelCat.scale;
-  pixelCat.setScale(${scale});
+  const previous = catArt.scale;
+  catArt.setScale(${scale});
   try { return (${check.toString()})(${args.map((a) => JSON.stringify(a)).join(', ')}); }
   catch (error) { return { error: error.message }; }
-  finally { pixelCat.setScale(previous); }
+  finally { catArt.setScale(previous); }
 })()`;
+
+// Every meal goes down helping by helping, and each looks different.
+function checkMeals() {
+  const s = 3, w = 40 * s, h = 34 * s, image = document.createElement('canvas');
+  image.width = w; image.height = h;
+  const pixels = image.getContext('2d', { willReadFrequently: true }), atlas = document.createElement('canvas');
+  atlas.width = w * 6; atlas.height = h * props.MENU.length;
+  const sheet = atlas.getContext('2d'), unique = new Set();
+  for (const [row, meal] of props.MENU.entries()) for (let food = 5; food >= 0; food--) {
+    pixels.clearRect(0, 0, w, h);
+    props.meal(pixels, { kind: food ? 'food' : 'bowl', life: 2, meal, food, bite: 0, age: 9, x: w / 2, y: h - 3 * s }, s, 0);
+    unique.add(meal + image.toDataURL()); // an empty bowl is an empty bowl, whatever was in it
+    const x = (5 - food) * w, y = row * h;
+    sheet.fillStyle = (row + food) % 2 ? '#202735' : '#f5eee1'; sheet.fillRect(x, y, w, h); sheet.drawImage(image, x, y);
+  }
+  if (unique.size !== props.MENU.length * 6) throw new Error('Every helping must change what is left in the bowl');
+  return { meals: props.MENU.length, png: atlas.toDataURL('image/png').split(',')[1] };
+}
 
 function checkSilence() {
   const saved = { cat: { ...cat }, env, settings, toys, random: Math.random, audio: window.AudioContext };
@@ -203,7 +272,7 @@ function checkEdges() {
   try {
     env = { ...env, active: null };
     for (const dir of [-1, 1]) {
-      const start = dir < 0 ? pixelCat.padding : env.width - pixelCat.padding;
+      const start = dir < 0 ? catArt.padding : env.width - catArt.padding;
       Object.assign(cat, { x: start, y: floorAt(start), state: 'walk', stateTime: 0, dur: 20, dir, vx: 0, vy: 0, air: false, onWindow: false });
       for (let i = 0; i < 3; i++) update(1 / 60);
       if (cat.dir !== -dir || (cat.x - start) * dir >= 0) throw new Error('Cat must turn and walk away from either desktop edge');
@@ -230,8 +299,8 @@ function checkDisplayGeometry() {
     }
     Object.assign(cat, { x: 2300, y: 300, state: 'sit', stateTime: 0, dur: 20, vx: 0, vy: 0 });
     update(0);
-    if (cat.x !== 2300 || !floors.some((f) => cat.x - pixelCat.padding >= f.x0 && cat.x + pixelCat.padding <= f.x1 &&
-      cat.y - pixelCat.height >= f.top && cat.y <= f.y)) throw new Error('Cat lost in a gap must move fully onto the nearest display');
+    if (cat.x !== 2300 || !floors.some((f) => cat.x - catArt.padding >= f.x0 && cat.x + catArt.padding <= f.x1 &&
+      cat.y - catArt.height >= f.top && cat.y <= f.y)) throw new Error('Cat lost in a gap must move fully onto the nearest display');
     receiveEnvironment({ ...env, width: 1000, height: 748, floors: [{ id: 3, primary: true, x0: 0, x1: 1000, top: 0, y: 700 }] });
     if (cat.x !== 500 || cat.y !== 700 || cat.air || cat.onWindow) throw new Error('Cat must recover after disconnecting or rearranging displays');
     return true;
@@ -249,7 +318,7 @@ function checkMonitorCrossings(projection) {
     { id: 1, primary: true, x0: 450, x1: 2050, top: 450, y: 1302 },
     { id: 3, x0: 2050, x1: 2500, top: 450, y: 1002 },
   ];
-  const image = document.createElement('canvas'), s = pixelCat.scale;
+  const image = document.createElement('canvas'), s = catArt.scale;
   image.width = 72 * s; image.height = 54 * s;
   const pixels = image.getContext('2d', { willReadFrequently: true });
   const areas = projection ? projection.areas : floors.map((f) => ({ x: f.x0, y: f.top, width: f.x1 - f.x0, height: f.y - f.top }));
@@ -258,7 +327,7 @@ function checkMonitorCrossings(projection) {
   let frames = 0, checkedPixels = 0;
   const visible = (label) => {
     pixels.clearRect(0, 0, image.width, image.height);
-    pixelCat.draw(pixels, { ...cat, x: 36 * s, y: 50 * s });
+    catArt.draw(pixels, { ...cat, x: 36 * s, y: 50 * s });
     const data = pixels.getImageData(0, 0, image.width, image.height).data;
     for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
       if (!data[(y * image.width + x) * 4 + 3]) continue;
@@ -284,7 +353,7 @@ function checkMonitorCrossings(projection) {
     for (const [id, outward] of [[2, -1], [3, 1]]) {
       const side = floors.find((f) => f.id === id), boundary = outward < 0 ? primary.x0 : primary.x1;
       for (const returning of [false, true]) {
-        const dir = returning ? -outward : outward, distance = pixelCat.padding + 20;
+        const dir = returning ? -outward : outward, distance = catArt.padding + 20;
         const start = boundary - dir * distance, end = boundary + dir * distance;
         const label = `${returning ? 'Returning from' : 'Entering'} monitor ${id}`;
         pose(start, returning ? side.y : primary.y, dir);
@@ -305,9 +374,9 @@ function checkMonitorCrossings(projection) {
       for (const [label, y, expectedY, valid] of [
         ['Below floor', (side.y + primary.y) / 2, side.y, false],
         ['Valid perch', side.y - 152, side.y - 152, true],
-        ['Head in gap', side.top + pixelCat.height / 2, Math.ceil(side.top) + pixelCat.height, false],
+        ['Head in gap', side.top + catArt.height / 2, Math.ceil(side.top) + catArt.height, false],
       ]) {
-        const x = boundary + outward * (pixelCat.padding + 20);
+        const x = boundary + outward * (catArt.padding + 20);
         env.active = { x: 0, y, width: env.width, height: 300 };
         pose(x, y, outward, { state: 'sit', onWindow: true });
         update(0);
@@ -317,7 +386,7 @@ function checkMonitorCrossings(projection) {
         visible(`${label} on monitor ${id}`);
         env.active = null;
       }
-      const x = boundary + outward * (pixelCat.padding + 20), y = side.y - 152;
+      const x = boundary + outward * (catArt.padding + 20), y = side.y - 152;
       env.active = { x: x - 120, y, width: 240, height: 300 };
       pose(x + 109, y, 1, { state: 'helpType', onWindow: true });
       const previousX = cat.x;
@@ -325,7 +394,7 @@ function checkMonitorCrossings(projection) {
       if (cat.x >= previousX || cat.dir !== -1 || !cat.onWindow) throw new Error('Pacing must turn before walking off the window');
       env.active = null;
     }
-    const atlas = document.createElement('canvas'), width = 560, height = Math.max(300, primary.y - Math.min(...floors.filter((f) => f.id === 2 || f.id === 3).map((f) => f.y)) + pixelCat.height + 72);
+    const atlas = document.createElement('canvas'), width = 560, height = Math.max(300, primary.y - Math.min(...floors.filter((f) => f.id === 2 || f.id === 3).map((f) => f.y)) + catArt.height + 72);
     atlas.width = width * 2; atlas.height = height * Math.ceil(snapshots.length / 2);
     const sheet = atlas.getContext('2d');
     for (const [i, snapshot] of snapshots.entries()) {
@@ -335,7 +404,7 @@ function checkMonitorCrossings(projection) {
       for (const f of floors) {
         sheet.fillStyle = f.primary ? '#dde9f1' : '#f5eee1'; sheet.fillRect(x + f.x0 - ox, y + f.top - oy, f.x1 - f.x0, f.y - f.top);
       }
-      pixelCat.draw(sheet, { ...snapshot.cat, x: x + snapshot.cat.x - ox, y: y + snapshot.cat.y - oy });
+      catArt.draw(sheet, { ...snapshot.cat, x: x + snapshot.cat.x - ox, y: y + snapshot.cat.y - oy });
       sheet.fillStyle = '#202735'; sheet.fillRect(x, y, width, 28);
       sheet.fillStyle = '#ffffff'; sheet.font = '14px sans-serif'; sheet.fillText(snapshot.label, x + 12, y + 19);
       sheet.restore();
@@ -348,17 +417,23 @@ function checkCoats() {
   const coats = catCoats.builtIn, s = 3, w = 72 * s, h = 54 * s;
   const image = document.createElement('canvas');
   image.width = w; image.height = h;
-  const pixels = image.getContext('2d');
+  const pixels = image.getContext('2d', { willReadFrequently: true });
   const sitting = { x: 36 * s, y: 50 * s, t: 0, state: 'sit', vx: 0, vy: 0, dir: 1, air: false, swat: 0 };
   const shot = (coat, pose = {}) => {
     pixels.clearRect(0, 0, w, h);
-    pixelCat.drawCoat(pixels, { ...sitting, ...pose }, coat, s);
+    catArt.drawCoat(pixels, { ...sitting, ...pose }, coat, s);
     return image.toDataURL();
   };
   pixels.clearRect(0, 0, w, h);
-  pixelCat.draw(pixels, sitting);
+  catArt.draw(pixels, sitting);
   if (image.toDataURL() !== shot(catCoats.find('tabby'))) throw new Error('The default cat must be the original ginger tabby');
   if (new Set(coats.map((c) => shot(c))).size !== coats.length) throw new Error('Every cat in the gallery must look different');
+  // Smooth artwork must still be solid: no holes through the cat, whichever coat it wears.
+  for (const coat of coats) {
+    pixels.clearRect(0, 0, w, h); 
+    catArt.drawCoat(pixels, sitting, coat, s, { extras: false });
+    if (pixels.getImageData(36 * s - 6 * s, 50 * s - 8 * s, 1, 1).data[3] !== 255) throw new Error(`${coat.name} must be solid`);
+  }
   const poses = [{}, { state: 'walk', vx: 60, t: 0.125 }, { state: 'climb', vy: -60, x: 53 * s, y: 52 * s }];
   const atlas = document.createElement('canvas'), label = 26;
   atlas.width = w * poses.length * 2; atlas.height = (h + label) * coats.length;
@@ -379,7 +454,7 @@ function checkCoats() {
 
 function checkClimbing(projection) {
   const saved = { cat: { ...cat }, env, settings, toys, random: Math.random, cursorSpeed };
-  const s = pixelCat.scale, step = 0.025;
+  const s = catArt.scale, step = 0.025;
   const floors = projection ? env.floors : [
     { id: 1, primary: true, x0: 0, x1: 1600, top: 900, y: 2652, screen: { x0: 0, x1: 1600, top: 900, bottom: 2700 } },
     { id: 2, x0: 1100, x1: 2700, top: 0, y: 852, screen: { x0: 1100, x1: 2700, top: 0, bottom: 900 } },
@@ -390,12 +465,17 @@ function checkClimbing(projection) {
   const scale = projection ? projection.scale : 1, origin = projection ? projection.origin : { x: 0, y: 0 };
   const image = document.createElement('canvas'), pixels = image.getContext('2d', { willReadFrequently: true });
   const snapshots = [];
-  let frames = 0, checkedPixels = 0, previousBox = null;
-  // Every opaque pixel must be inside its box and on a screen: work areas when resting, whole screens while climbing or leaping.
+  let frames = 0, checkedPixels = 0, previousBox = null, transit = false;
+  // Every opaque pixel must be on a screen: work areas when resting, whole screens while climbing or leaping, up to the
+  // moment the cat has finished stepping off the wall. Unless it is on its way between two poses, it must also be in its box.
   const visible = (label) => {
-    const box = pixelCat.box(cat), areas = cat.state === 'climb' || cat.air ? screens : work;
+    const blending = cat.rig?.mix < 1, slack = blending ? 60 * s : 0, box = catArt.box(cat);
+    transit = cat.state === 'climb' || cat.air || (transit && blending);
+    const areas = transit ? screens : work;
+    for (const side of ['left', 'top']) box[side] -= slack;
+    for (const side of ['right', 'bottom']) box[side] += slack;
     image.width = box.right - box.left + 2; image.height = box.bottom - box.top + 2;
-    pixelCat.draw(pixels, { ...cat, x: Math.round(cat.x) - box.left + 1, y: Math.round(cat.y) - box.top + 1 });
+    catArt.draw(pixels, { ...cat, x: Math.round(cat.x) - box.left + 1, y: Math.round(cat.y) - box.top + 1 });
     const data = pixels.getImageData(0, 0, image.width, image.height).data;
     let drawn = 0;
     for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
@@ -413,13 +493,21 @@ function checkClimbing(projection) {
       }
     }
     if (drawn < 500 * s * s / 9) throw new Error(`${label}: cat disappeared while ${cat.state}`);
+    if (transit && blending) { // stepping on to a wall or off it, nothing of the cat may be cut off on the way
+      pixels.clearRect(0, 0, image.width, image.height);
+      catArt.draw(pixels, { ...cat, x: Math.round(cat.x) - box.left + 1, y: Math.round(cat.y) - box.top + 1 }, { clip: false });
+      const whole = pixels.getImageData(0, 0, image.width, image.height).data;
+      let lost = 0;
+      for (let p = 3; p < whole.length; p += 4) if (whole[p] > 100 && data[p] < 50) lost++;
+      if (lost > 3 * s) throw new Error(`${label}: ${lost} pixels of the cat are cut off while ${cat.state}`);
+    }
     if (previousBox && (box.left > previousBox.right + 1 || box.right < previousBox.left - 1 ||
       box.top > previousBox.bottom + 1 || box.bottom < previousBox.top - 1)) throw new Error(`${label}: cat teleported while ${cat.state}`);
     previousBox = box; frames++;
   };
   const pose = (x, y, state, extra = {}) => {
     Object.assign(cat, { x, y, vx: 0, vy: 0, dir: 1, state, stateTime: 0, dur: 60, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, landThen: null,
-      pounce: null, leap: null, blink: 0, calm: 0, look: null, bat: null, paw: null, batCool: 0, excite: 0, dribble: false, ...extra });
+      pounce: null, leap: null, blink: 0, calm: 0, look: null, bat: null, paw: null, batCool: 0, excite: 0, dribble: false, pace: 0, rig: null, ...extra });
     previousBox = null;
   };
   const run = (label, seconds, done, each = () => {}) => {
@@ -436,7 +524,7 @@ function checkClimbing(projection) {
     env = { ...env, floors, width: projection ? env.width : 2700, height: projection ? env.height : 2700, active: null, typing: false, idle: 0, hour: 12 };
     settings = { ...settings, interest: 3, nightSleep: false };
     cursorSpeed = 0;
-    const yarnX = Math.round((upper.x0 + upper.x1) / 2), start = lower.x0 + pixelCat.padding + 40;
+    const yarnX = Math.round((upper.x0 + upper.x1) / 2), start = lower.x0 + catArt.padding + 40;
 
     // A ball dropped onto the upper screen stays there, even with no taskbar between the screens.
     toys = [{ kind: 'yarn', x: yarnX, y: (upper.top ?? 0) + 100, vx: 0, vy: 0 }];
@@ -449,7 +537,7 @@ function checkClimbing(projection) {
     pose(start, lower.y, 'chase', { daring: false });
     const lazy = new Set();
     for (let t = 0; t < 12; t += step) { update(step); lazy.add(cat.state); visible('Not daring'); toys[0].idle = 0; }
-    const waitX = Math.max(lower.x0 + pixelCat.padding, Math.min(lower.x1 - pixelCat.padding, yarnX));
+    const waitX = Math.max(lower.x0 + catArt.padding, Math.min(lower.x1 - catArt.padding, yarnX));
     if (lazy.has('climb') || cat.y !== lower.y || toys[0].vx !== 0 || toys[0].x !== yarnX || Math.abs(cat.x - waitX) > 30) {
       throw new Error(`A cat that isn't feeling daring must wait below the ball without climbing or swatting (${cat.state} at ${cat.x}, ${cat.y})`);
     }
@@ -483,7 +571,7 @@ function checkClimbing(projection) {
 
     if (!projection) {
       // Up the side of a window too high to jump onto.
-      const w = { x: 300, y: lower.top + pixelCat.height + 40, width: 500, height: 500 };
+      const w = { x: 300, y: lower.top + catArt.height + 40, width: 500, height: 500 };
       if (lower.y - w.y < 650 * s / 3) throw new Error('Test window must be too high to jump onto');
       env.active = { ...w };
       pose(550, lower.y, 'toWindow', { daring: true });
@@ -568,6 +656,34 @@ function checkClimbing(projection) {
     if (aloof.has('bat')) throw new Error('An aloof cat must not bat at the cursor');
     settings = { ...settings, interest: 3 }; cursorSpeed = 0;
 
+    // Dinner: walks up beside the bowl, eats every helping with its head over the food, then washes.
+    const bowlAt = () => toys.find((t) => t.kind === 'food');
+    toys = [serve({ kind: 'food', meal: 'fish', food: 5, bite: 0, age: 0 })];
+    Object.assign(toys[0], { x: groundX + 200 * u, y: lower.y });
+    pose(groundX, lower.y, 'sit', { dur: 0.1 });
+    let mouthfuls = new Set(), eating = 0;
+    const meal = run('Dinner', 40, () => cat.state === 'lick', () => {
+      if (cat.state !== 'eat') return;
+      eating += step;
+      if (!bowlAt()) return;
+      mouthfuls.add(bowlAt().food);
+      if (Math.abs(Math.abs(bowlAt().x - cat.x) - 20 * s) > 6 * s || (bowlAt().x - cat.x) * cat.dir <= 0) throw new Error('A cat must stand beside its bowl, facing it, to eat');
+      if (!seen('Dinner') && cat.stateTime > 0.8) snap('Dinner');
+    });
+    if (!meal.has('toBowl') || mouthfuls.size !== 5 || eating < 12) throw new Error(`A bowl must last five helpings, not ${mouthfuls.size} in ${eating.toFixed(1)}s`);
+    if (bowlAt() || !toys.some((t) => t.kind === 'bowl')) throw new Error('An empty bowl must stay for a moment, but not be eaten from');
+    for (let t = 0; t < 4; t += step) updateToys(step);
+    if (toys.length) throw new Error('An empty bowl must be cleared away');
+    // Dinner on the screen above is worth the climb, even for a cat that isn't feeling playful.
+    toys = [{ kind: 'food', meal: 'kibble', food: 1, bite: 0, age: 0, x: yarnX, y: upper.y }];
+    pose(start, lower.y, 'sit', { dur: 0.1 });
+    if (!run('Dinner upstairs', 40, () => cat.state === 'eat').has('climb') || cat.y !== upper.y) throw new Error('A hungry cat must climb to its bowl');
+    // A bowl left where there is no longer a screen is served again where the cat is.
+    toys = [{ kind: 'food', meal: 'salmon', food: 1, bite: 0, age: 0, x: -5000, y: -5000 }];
+    pose(groundX, lower.y, 'sit', { dur: 0.1 });
+    run('Dinner again', 20, () => cat.state === 'eat');
+    if (toys[0].y !== lower.y || toys[0].x < lower.x0 || toys[0].x > lower.x1) throw new Error('A bowl must be served on the screen the cat is on');
+
     // Settling down for a nap: turns round, kneads, sleeps, then wakes with a stretch and a yawn.
     toys = [];
     pose(groundX, lower.y, 'sit');
@@ -603,7 +719,7 @@ function checkClimbing(projection) {
     atlas.width = crop * 3; atlas.height = crop * Math.ceil(snapshots.length / 3);
     const sheet = atlas.getContext('2d');
     for (const [i, shot] of snapshots.entries()) {
-      const x = i % 3 * crop, y = Math.floor(i / 3) * crop, box = pixelCat.box(shot.cat);
+      const x = i % 3 * crop, y = Math.floor(i / 3) * crop, box = catArt.box(shot.cat);
       const ox = (box.left + box.right) / 2 - crop / 2, oy = (box.top + box.bottom) / 2 - crop / 2;
       sheet.save(); sheet.beginPath(); sheet.rect(x, y, crop, crop); sheet.clip();
       sheet.fillStyle = '#542b38'; sheet.fillRect(x, y, crop, crop);
@@ -612,8 +728,11 @@ function checkClimbing(projection) {
         sheet.fillStyle = f.primary ? '#dde9f1' : '#f5eee1'; sheet.fillRect(x + f.x0 - ox, y + f.top - oy, f.x1 - f.x0, f.y - f.top);
       }
       if (shot.active) { sheet.fillStyle = '#9fb7c9'; sheet.fillRect(x + shot.active.x - ox, y + shot.active.y - oy, shot.active.width, shot.active.height); }
-      for (const t of shot.toys) { sheet.fillStyle = '#d33'; sheet.beginPath(); sheet.arc(x + t.x - ox, y + t.y - 12 - oy, 12, 0, 7); sheet.fill(); }
-      pixelCat.draw(sheet, { ...shot.cat, x: x + shot.cat.x - ox, y: y + shot.cat.y - oy });
+      for (const t of shot.toys) {
+        const at = { ...t, x: x + t.x - ox, y: y + t.y - oy };
+        if (t.kind === 'yarn') props.yarn(sheet, at, YARN_RADIUS); else props.meal(sheet, at, s, shot.cat.t);
+      }
+      catArt.draw(sheet, { ...shot.cat, x: x + shot.cat.x - ox, y: y + shot.cat.y - oy });
       if (shot.cursor) { // an arrow pointer
         const cx = x + shot.cursor.x - ox, cy = y + shot.cursor.y - oy;
         sheet.beginPath(); sheet.moveTo(cx, cy); sheet.lineTo(cx, cy + 17); sheet.lineTo(cx + 4, cy + 13); sheet.lineTo(cx + 7, cy + 19);
@@ -683,8 +802,8 @@ async function checkGallery(overlay, output) {
   const shows = (coat) => cat(`(() => {
     const c = document.createElement('canvas'); c.width = 216; c.height = 162;
     const p = c.getContext('2d'), pose = { x: 108, y: 150, t: 0, state: 'sit', vx: 0, vy: 0, dir: 1, air: false, swat: 0 };
-    pixelCat.draw(p, pose); const shown = c.toDataURL();
-    p.clearRect(0, 0, c.width, c.height); pixelCat.drawCoat(p, pose, catCoats.find(settings.coat, settings.customCats));
+    catArt.draw(p, pose); const shown = c.toDataURL();
+    p.clearRect(0, 0, c.width, c.height); catArt.drawCoat(p, pose, catCoats.find(settings.coat, settings.customCats));
     return settings.coat === ${JSON.stringify(coat)} && shown === c.toDataURL();
   })()`);
   try {
@@ -698,7 +817,7 @@ async function checkGallery(overlay, output) {
     await click('input[value=midnight]');
     await waitFor('the black cat on screen', () => shows('midnight'));
     await fill({ scale: 5 });
-    await waitFor('a bigger cat', () => cat('pixelCat.scale === 5 && pixelCat.padding === 140'));
+    await waitFor('a bigger cat', () => cat('catArt.scale === 5 && catArt.padding === 140'));
     assert.equal(await js("document.getElementById('scaleName').textContent"), 'Huge');
     await js("window.catApi.setSettings({ scale: 99, coat: 'nope', interest: 'x', nightSleep: 'yes', customCats: [{ id: 'custom-x' }], evil: 1 })");
     await sleep(150);
@@ -765,7 +884,7 @@ async function checkGallery(overlay, output) {
     await waitFor('the tray to pick a cat', () => shows('midnight'));
     assert.equal(await js("document.querySelector('input[name=coat]:checked').value"), 'midnight', 'Open settings must follow the tray');
     submenu('Size').find((item) => item.label === 'Normal').click();
-    await waitFor('the tray to resize the cat', () => cat('pixelCat.scale === 3'));
+    await waitFor('the tray to resize the cat', () => cat('catArt.scale === 3'));
     assert.equal(submenu('Size').find((item) => item.checked).label, 'Normal');
     submenu('Cat').find((item) => item.label === 'Smokey Jr').click();
     await waitFor('the tray to pick a custom cat', () => shows(built.id));
@@ -806,8 +925,8 @@ async function checkCatMenu(overlay) {
       settings = { ...settings, interest: 0 }; toys = [];
       const p = env.cursor, cat0 = { x: Math.round(p.x), y: floorAt(p.x, p.y) };
       placeCat(cat0); cat.dur = 60;
-      const box = pixelCat.box(cat);
-      return { cursor: p, onCat: pixelCat.hit(cat, p.x, p.y), corner: { x: box.left + 2, y: box.top + 2 }, cornerHit: pixelCat.hit(cat, box.left + 2, box.top + 2) };
+      const box = catArt.box(cat);
+      return { cursor: p, onCat: catArt.hit(cat, p.x, p.y), corner: { x: box.left + 2, y: box.top + 2 }, cornerHit: catArt.hit(cat, box.left + 2, box.top + 2) };
     })()`);
     assert.ok(spot.onCat, 'The test cursor must be over the cat');
     assert.equal(spot.cornerHit, false, 'Transparent pixels around the cat are not the cat');
@@ -827,7 +946,7 @@ async function checkCatMenu(overlay) {
     await sleep(200);
     assert.equal(menus.length, 1, 'Right-clicking beside the cat must not open the menu');
 
-    await js('cat.x += 400 * pixelCat.scale / 3, 0');
+    await js('cat.x += 400 * catArt.scale / 3, 0');
     await waitFor('the overlay to go back to click-through', () => ignoring.at(-1) === true);
     console.log('PASS: right-click menu on the cat, click-through everywhere else');
   } finally {
@@ -883,17 +1002,24 @@ app.whenReady().then(async () => {
       assert.equal(other.error, undefined, `${size}x sprites: ${other.error}`);
     }
     const gallery = await overlay.webContents.executeJavaScript(atScale(3, checkCoats));
+    const meals = await overlay.webContents.executeJavaScript(atScale(3, checkMeals));
+    assert.equal(meals.error, undefined, meals.error);
+    let motion;
+    for (const size of [1, 3, 6]) {
+      motion = await overlay.webContents.executeJavaScript(atScale(size, checkMotion));
+      assert.equal(motion.error, undefined, `${size}x motion: ${motion.error}`);
+    }
     assert.equal(gallery.error, undefined, gallery.error);
     await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     assert.deepEqual(await overlay.webContents.executeJavaScript(`(() => {
       const c = document.createElement('canvas'); c.width = 216; c.height = 162;
       const p = c.getContext('2d'), base = { x: 108, y: 150, t: 0, state: 'walk', vx: 60, vy: 0, dir: 1, air: false, swat: 0 };
       const still = (pose) => {
-        p.clearRect(0, 0, c.width, c.height); pixelCat.draw(p, pose); const first = c.toDataURL();
-        p.clearRect(0, 0, c.width, c.height); pixelCat.draw(p, { ...pose, t: 0.125 });
+        p.clearRect(0, 0, c.width, c.height); catArt.draw(p, pose); const first = c.toDataURL();
+        p.clearRect(0, 0, c.width, c.height); catArt.draw(p, { ...pose, t: 0.125 });
         return first === c.toDataURL();
       };
-      const shot = (pose) => { p.clearRect(0, 0, c.width, c.height); pixelCat.draw(p, pose); return c.toDataURL(); };
+      const shot = (pose) => { p.clearRect(0, 0, c.width, c.height); catArt.draw(p, pose); return c.toDataURL(); };
       const sitting = { ...base, state: 'sit', vx: 0 };
       // A cat batting at a cursor holds its paw out instead of swiping up and down.
       const saved = { cat: { ...cat }, env }, paws = new Set();
@@ -963,6 +1089,15 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     const state = await overlay.webContents.executeJavaScript('(()=>{const d=ctx.getImageData(0,0,canvas.width,canvas.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i])n++;return {drawn:n,cat:{x:cat.x,y:cat.y,state:cat.state},toys:toys.map(t=>t.kind)}})()');
     assert.ok(state.drawn > 1000, 'Overlay must draw the cat');
+    // One canvas pixel per device pixel, laid out at exactly the overlay's size, so drawing and mouse positions agree.
+    const surface = await overlay.webContents.executeJavaScript(`(() => {
+      const r = canvas.getBoundingClientRect(), m = ctx.getTransform();
+      return { dpr: devicePixelRatio, inner: [innerWidth, innerHeight], env: [env.width, env.height], css: [r.x, r.y, r.width, r.height], backing: [canvas.width, canvas.height], scale: [m.a, m.d] };
+    })()`);
+    assert.deepEqual(surface.css, [0, 0, ...surface.env], 'The canvas must cover the overlay exactly');
+    assert.deepEqual(surface.env, surface.inner);
+    assert.deepEqual(surface.backing, surface.env.map((v) => Math.round(v * surface.dpr)), 'The canvas must match the device pixels');
+    surface.scale.forEach((v, i) => assert.ok(Math.abs(v * surface.env[i] - surface.backing[i]) < 0.01, 'Drawing must stay in overlay coordinates'));
     assert.ok(state.toys.includes('yarn') && state.toys.includes('food'), 'Toy IPC must still work');
     assert.equal(overlay.webContents.isCurrentlyAudible(), false);
     if (simulatedActiveBounds) {
@@ -974,6 +1109,7 @@ app.whenReady().then(async () => {
     stage = 'overlay capture';
     fs.writeFileSync(path.join(output, 'cat-sprites.png'), Buffer.from(sprites.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-gallery.png'), Buffer.from(gallery.png, 'base64'));
+    fs.writeFileSync(path.join(output, 'cat-meals.png'), Buffer.from(meals.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-climbing.png'), Buffer.from(climbs[0].png, 'base64'));
     if (climbs[2]) fs.writeFileSync(path.join(output, 'cat-climbing-desktop.png'), Buffer.from(climbs[2].png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-shot.png'), (await overlay.webContents.capturePage()).toPNG());
@@ -1019,8 +1155,8 @@ app.whenReady().then(async () => {
     }
     console.log(`PASS: ${crossing.frames} fully visible side-screen crossing/perching frames (and ${bigCrossing.frames} at 6x)`);
     if (physicalCrossing) console.log(`PASS: ${physicalCrossing.frames} measured mixed-DPI crossing/perching frames, ${physicalCrossing.checkedPixels} physical pixels checked`);
-    console.log(`PASS: climbing and leaping between stacked screens and up windows, chattering, stalking, pouncing, patting a ball along, batting at a wiggled cursor, naps, zoomies and slow blinks, ${climbs.map((c) => `${c.frames} frames/${c.checkedPixels} pixels`).join(', ')}`);
-    console.log(`PASS: ${sprites.poses} crisp animated poses at 1x/3x/6x, ${gallery.coats} distinct coats, cat files, gallery, builder, import/export, tray, mirroring, reduced motion, desktop edges, display geometry, silent behaviours, toy IPC`);
+    console.log(`PASS: climbing and leaping between stacked screens and up windows, chattering, stalking, pouncing, patting a ball along, batting at a wiggled cursor, meals, naps, zoomies and slow blinks, ${climbs.map((c) => `${c.frames} frames/${c.checkedPixels} pixels`).join(', ')}`);
+    console.log(`PASS: ${sprites.poses} animated poses at 1x/3x/6x, ${motion.planted} planted-paw and ${motion.blended} blended frames, ${meals.meals} meals, ${gallery.coats} distinct coats, cat files, gallery, builder, import/export, tray, mirroring, reduced motion, desktop edges, display geometry, silent behaviours, toy IPC`);
     console.log('state', JSON.stringify(state));
     console.log('captures', output);
     clearTimeout(timeout);

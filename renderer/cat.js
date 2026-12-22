@@ -1,6 +1,5 @@
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
-canvas.width = innerWidth; canvas.height = innerHeight;
 
 let settings = { interest: 2, nightSleep: true };
 let env = { cursor: { x: -1, y: -1 }, idle: 0, typing: false, hour: 12, width: innerWidth, height: innerHeight,
@@ -8,8 +7,8 @@ let env = { cursor: { x: -1, y: -1 }, idle: 0, typing: false, hour: 12, width: i
 let prevCursor = null, cursorSpeed = 0, displayLayout = null;
 window.catApi.onSettings((s) => {
   settings = s;
-  pixelCat.setCoat(catCoats.find(s.coat, s.customCats));
-  pixelCat.setScale(s.scale ?? 3);
+  catArt.setCoat(catCoats.find(s.coat, s.customCats));
+  catArt.setScale(s.scale ?? 3);
 });
 function receiveEnvironment(e) {
   if (prevCursor) cursorSpeed = Math.hypot(e.cursor.x - prevCursor.x, e.cursor.y - prevCursor.y);
@@ -23,13 +22,13 @@ const G = 1400;
 const interest = () => settings.interest;
 const reactChance = () => [0, 0.05, 0.3, 0.6, 1][interest()];
 // Bigger cats take bigger strides, so movement scales with sprite size.
-const speed = () => [60, 80, 110, 160, 240][interest()] * pixelCat.scale / 3;
+const speed = () => [60, 80, 110, 160, 240][interest()] * catArt.scale / 3;
 // Climbing is rare unless the cat is feeling playful.
 const climbChance = () => [0, 0, 0.12, 0.4, 0.85][interest()];
 const exploreChance = () => [0, 0, 0.005, 0.02, 0.06][interest()];
 const climbSpeed = () => speed() * 0.8;
 // The highest a cat will jump; anything taller it has to climb.
-const maxJump = () => 650 * pixelCat.scale / 3;
+const maxJump = () => 650 * catArt.scale / 3;
 const rand = (a, b) => a + Math.random() * (b - a);
 const isNight = () => settings.nightSleep && (env.hour >= 23 || env.hour < 7);
 // Cats are at their liveliest around dawn and dusk.
@@ -39,7 +38,7 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 // ---- world ----
 // look: where the cat's attention is, relative to it. watch: prey it can't reach. blink: a slow blink in progress.
 const cat = { x: 300, y: 0, vx: 0, vy: 0, dir: 1, state: 'sit', t: 0, stateTime: 0, dur: 3, onWindow: false, air: false, swat: 0, daring: false, climb: null, route: null,
-  look: null, watch: false, blink: 0, calm: 0, pounce: null, leap: null };
+  look: null, watch: false, blink: 0, calm: 0, pounce: null, leap: null, pace: 0, rig: null };
 let toys = []; // yarn, bowl, cup, laser
 const surfaceAt = (x, y = cat.y) => {
   const spanning = env.floors.filter((f) => x >= f.x0 && x < f.x1);
@@ -52,7 +51,7 @@ const floorAt = (x, y = cat.y) => surfaceAt(x, y).y;
 const catFloorAt = (x = cat.x, y = cat.y) => {
   const surface = surfaceAt(x, y);
   // Keep the entire sprite above the higher floor while straddling screens.
-  return env.floors.filter((f) => x + pixelCat.padding > f.x0 && x - pixelCat.padding < f.x1 &&
+  return env.floors.filter((f) => x + catArt.padding > f.x0 && x - catArt.padding < f.x1 &&
     (f.top ?? 0) < surface.y && f.y > (surface.top ?? 0)).reduce((floor, f) => Math.min(floor, f.y), surface.y);
 };
 const winTop = () => (env.active && env.active.y > 50 && env.active.width > 200 ? env.active : null);
@@ -82,10 +81,10 @@ function covered(box, areas) {
 function keepCatVisible() {
   // Climbing or jumping may pass in front of a taskbar; a resting cat stays inside the work areas.
   const transit = cat.state === 'climb' || cat.air;
-  if (covered(pixelCat.box(cat), env.floors.map(transit ? screenArea : workArea))) return;
-  const positions = env.floors.filter((f) => f.x1 - f.x0 >= pixelCat.padding * 2 && f.y - (f.top ?? 0) >= pixelCat.height).map((f) => ({
-    x: Math.max(Math.ceil(f.x0) + pixelCat.padding, Math.min(Math.floor(f.x1) - pixelCat.padding, cat.x)),
-    y: Math.max(Math.ceil(f.top ?? 0) + pixelCat.height, Math.min(f.y, cat.y)),
+  if (covered(catArt.box(cat), env.floors.map(transit ? screenArea : workArea))) return;
+  const positions = env.floors.filter((f) => f.x1 - f.x0 >= catArt.padding * 2 && f.y - (f.top ?? 0) >= catArt.height).map((f) => ({
+    x: Math.max(Math.ceil(f.x0) + catArt.padding, Math.min(Math.floor(f.x1) - catArt.padding, cat.x)),
+    y: Math.max(Math.ceil(f.top ?? 0) + catArt.height, Math.min(f.y, cat.y)),
   }));
   const nearest = positions.sort((a, b) => Math.hypot(a.x - cat.x, a.y - cat.y) - Math.hypot(b.x - cat.x, b.y - cat.y))[0];
   if (!nearest) return;
@@ -99,24 +98,24 @@ function keepCatVisible() {
 // A climb hugs a wall (a screen or window edge) with the sprite turned on its side. A route says where to
 // stand at the foot of the wall, which way to face, and where to step off. Routes whose path would leave
 // the screens are never chosen.
-const standOn = (f, x) => Math.max(f.x0 + pixelCat.padding, Math.min(f.x1 - pixelCat.padding, x));
-const roomy = (f) => f.x1 - f.x0 >= pixelCat.padding * 2 && f.y - (f.top ?? 0) >= pixelCat.height;
+const standOn = (f, x) => Math.max(f.x0 + catArt.padding, Math.min(f.x1 - catArt.padding, x));
+const roomy = (f) => f.x1 - f.x0 >= catArt.padding * 2 && f.y - (f.top ?? 0) >= catArt.height;
 const sideBySide = (a, b) => b.y > (a.top ?? 0) && (b.top ?? 0) < a.y && Math.max(a.x0, b.x0) <= Math.min(a.x1, b.x1) + 1;
 const sameWindow = (a, b) => a && b && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.width - b.width) < 2;
 // A climbing cat is taller than a standing one. It climbs until its head is where it will be once standing
 // on top (the tail hangs `lift` below the ledge), so a climb never needs more headroom than standing does.
 function bestWall(walls, fromY, toY, goalX) {
-  const W = pixelCat.climbWidth(), lift = pixelCat.climbHeight() - pixelCat.height, screens = env.floors.map(screenArea);
+  const W = catArt.climbWidth(), lift = catArt.climbHeight() - catArt.height, screens = env.floors.map(screenArea);
   const up = toY < fromY, cost = (r) => Math.abs(cat.x - r.baseX) + Math.abs(r.landX - goalX);
   // Walls are snapped to whole pixels on the side away from the cat, so a rounded sprite never pokes past a screen edge.
   return walls.map((r) => ({ ...r, wall: r.dir > 0 ? Math.floor(r.wall) : Math.ceil(r.wall) })).map((r) => ({
     ...r, toY, startY: up ? fromY : fromY + lift, endY: up ? toY + lift : toY,
-    path: { left: r.dir > 0 ? r.wall - W : r.wall, right: r.dir > 0 ? r.wall : r.wall + W, top: Math.min(fromY, toY) - pixelCat.height, bottom: Math.max(fromY, toY) },
+    path: { left: r.dir > 0 ? r.wall - W : r.wall, right: r.dir > 0 ? r.wall : r.wall + W, top: Math.min(fromY, toY) - catArt.height, bottom: Math.max(fromY, toY) },
   })).filter((r) => covered(r.path, screens)).sort((a, b) => cost(a) - cost(b))[0] || null;
 }
 // Up or down between screens stacked on top of each other, through the part of the edge they share.
 function climbRoute(from, to, goalX) {
-  const W = pixelCat.climbWidth(), lo = Math.max(from.x0, to.x0), hi = Math.min(from.x1, to.x1);
+  const W = catArt.climbWidth(), lo = Math.max(from.x0, to.x0), hi = Math.min(from.x1, to.x1);
   if (from === to || !roomy(from) || !roomy(to) || sideBySide(from, to) || hi - lo < W) return null;
   return bestWall([{ wall: hi, dir: 1 }, { wall: lo, dir: -1 }].map((r) => {
     const middle = r.wall - r.dir * W / 2;
@@ -140,11 +139,11 @@ function nextHop(from, to, goalX, canClimb = true) {
 }
 // Up the side of a window that is too high to jump onto.
 function windowRoute(w) {
-  const from = surfaceAt(cat.x, cat.y), W = pixelCat.climbWidth();
+  const from = surfaceAt(cat.x, cat.y), W = catArt.climbWidth();
   if (cat.onWindow || !roomy(from) || w.y >= from.y) return null;
   const route = bestWall([{ wall: w.x, dir: 1 }, { wall: w.x + w.width, dir: -1 }].map((r) => ({
     ...r, baseX: standOn(from, r.wall - r.dir * W / 2),
-    landX: Math.max(w.x + 11, Math.min(w.x + w.width - 11, r.wall + r.dir * pixelCat.padding)),
+    landX: Math.max(w.x + 11, Math.min(w.x + w.width - 11, r.wall + r.dir * catArt.padding)),
     window: { x: w.x, y: w.y, width: w.width },
   })), from.y, w.y, w.x + w.width / 2);
   return route && onWinRange(route.landX) ? route : null;
@@ -201,7 +200,7 @@ function land(dur) {
 }
 // A low, flat leap at a ball. It doesn't always land where it was aimed.
 function pounce(y) {
-  const u = pixelCat.scale / 3, vy = 420 * Math.sqrt(u), flight = 2 * vy / G;
+  const u = catArt.scale / 3, vy = 420 * Math.sqrt(u), flight = 2 * vy / G;
   jump(-vy, (y.x - cat.x + rand(-70, 70) * u) / flight, 'chase');
   cat.pounce = { hit: false };
 }
@@ -214,7 +213,7 @@ function nap(dur) {
 function placeCat(point) {
   const home = env.floors.find((f) => f.primary) || env.floors[0];
   Object.assign(cat, {
-    x: point ? point.x : (home.x0 + home.x1) / 2, y: point ? point.y : home.y,
+    x: point ? point.x : (home.x0 + home.x1) / 2, y: point ? point.y : home.y, rig: null,
     vx: 0, vy: 0, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, pounce: null, leap: null,
   });
   setState('sit', 5);
@@ -227,11 +226,28 @@ window.catApi.onToy((kind) => {
     const x = env.cursor.x > 0 ? env.cursor.x : 600, under = env.floors.filter((f) => x >= f.x0 && x < f.x1);
     toys.push({ kind, x, y: (under.length ? Math.min(...under.map((f) => f.top ?? 0)) : 0) + 100, vx: rand(-200, 200), vy: 0 });
   } else if (kind === 'laser') toys.push({ kind, life: 20 });
-  else if (kind === 'food') {
-    const f = surfaceAt(cat.x, cat.y);
-    toys.push({ kind, x: Math.max(f.x0 + 80, Math.min(f.x1 - 80, cat.x + rand(-400, 400))), y: f.y, food: 5 });
-  }
+  else if (kind === 'food') toys.push(serve({ kind, meal: props.MENU[meals++ % props.MENU.length], food: 5, bite: 0, age: 0 }));
 });
+
+// ---- meals ----
+let meals = 0; // each helping of the menu follows the last
+function serve(bowl) {
+  const f = surfaceAt(cat.x, cat.y), margin = Math.max(80, 12 * catArt.scale);
+  return Object.assign(bowl, { x: Math.max(f.x0 + margin, Math.min(f.x1 - margin, cat.x + rand(-400, 400))), y: f.y });
+}
+// False for a bowl left on a screen the cat has no way to, or on one that has been unplugged or moved.
+function canReachBowl(bowl) {
+  const from = surfaceAt(cat.x, cat.y), to = surfaceAt(bowl.x, bowl.y);
+  return bowl.y === to.y && bowl.x > to.x0 && bowl.x < to.x1 && (from === to || !!nextHop(from, to, bowl.x));
+}
+// The cat stands beside its bowl with its head over it.
+const mealSpot = (bowl) => beside(bowl, 20 * catArt.scale) ?? standOn(surfaceAt(bowl.x, bowl.y), bowl.x);
+
+// Where to stand `reach` to one side of something, on the side the cat is already on if there's room.
+function beside(thing, reach) {
+  const f = surfaceAt(thing.x, thing.y), side = cat.x < thing.x ? -1 : 1;
+  return [side, -side].map((s) => thing.x + s * reach).find((x) => x >= f.x0 + catArt.padding && x <= f.x1 - catArt.padding) ?? null;
+}
 
 const toyOf = (k) => toys.find((t) => t.kind === k);
 function chaseTarget() {
@@ -240,14 +256,14 @@ function chaseTarget() {
   return null;
 }
 // Within paw's reach of the yarn ball (it might be on a screen far above).
-const reachesYarn = (y, slack = 1) => Math.abs(y.x - cat.x) < 30 * slack * pixelCat.scale / 3 && Math.abs(y.y - cat.y) < 40 * slack * pixelCat.scale / 3;
+const reachesYarn = (y, slack = 1) => Math.abs(y.x - cat.x) < 30 * slack * catArt.scale / 3 && Math.abs(y.y - cat.y) < 40 * slack * catArt.scale / 3;
 function swatYarn(y) { cat.swat = 0.4; y.vx = cat.dir * rand(300, 600); y.vy = -rand(200, 500); }
 
 // ---- batting ----
 // Sitting up and reaching out with a front paw: patting a ball along, or swiping at a cursor wiggled close by.
 const YARN_RADIUS = 12;
-const shoulder = (dir = cat.dir) => ({ x: cat.x + dir * 4 * pixelCat.scale, y: cat.y - 11 * pixelCat.scale });
-const withinPaw = (p, slack, dir) => { const s = shoulder(dir); return Math.hypot(p.x - s.x, p.y - s.y) <= 17 * pixelCat.scale + slack; };
+const shoulder = (dir = cat.dir) => ({ x: cat.x + dir * 4 * catArt.scale, y: cat.y - 11 * catArt.scale });
+const withinPaw = (p, slack, dir) => { const s = shoulder(dir); return Math.hypot(p.x - s.x, p.y - s.y) <= 17 * catArt.scale + slack; };
 const BAT_CYCLE = 0.52; // paw up, strike, paw down
 // How excited the cursor has to make a cat before it bats at it, and how keen it is once it is.
 const batThreshold = () => [Infinity, Infinity, 0.8, 0.5, 0.2][interest()];
@@ -256,18 +272,15 @@ function startBat(what, swipes) {
   setState('bat', swipes * BAT_CYCLE + 1);
   cat.bat = { what, swipes, struck: -1 };
 }
-// Where to sit to pat the ball: a leg's length to one side of it, on the side the cat is already on if there's room.
-function batSpot(y) {
-  const f = surfaceAt(y.x, y.y), reach = 18 * pixelCat.scale + YARN_RADIUS, side = cat.x < y.x ? -1 : 1;
-  return [side, -side].map((s) => y.x + s * reach).find((x) => x >= f.x0 + pixelCat.padding && x <= f.x1 - pixelCat.padding) ?? null;
-}
+// Where to sit to pat the ball: a leg's length to one side of it.
+const batSpot = (y) => beside(y, 18 * catArt.scale + YARN_RADIUS);
 function batTarget() {
   const y = toyOf('yarn');
   if (cat.bat.what === 'yarn') return y && { x: y.x - cat.dir * YARN_RADIUS * 0.8, y: y.y - YARN_RADIUS };
   return env.cursor.x >= 0 ? env.cursor : null;
 }
 function batStep() {
-  const b = cat.bat, target = b && batTarget(), s = pixelCat.scale;
+  const b = cat.bat, target = b && batTarget(), s = catArt.scale;
   if (b && b.what === 'cursor' && target) cat.dir = target.x >= cat.x ? 1 : -1;
   const n = Math.floor(cat.stateTime / BAT_CYCLE), phase = cat.stateTime % BAT_CYCLE;
   if (!target || n >= b.swipes || !withinPaw(target, b.what === 'yarn' ? YARN_RADIUS * 2 : 6 * s)) {
@@ -294,7 +307,7 @@ function batStep() {
 // Excitement builds while the cursor darts about close by, and fades when it rests. An excited, playful cat
 // that can reach a wiggling cursor may bat at it.
 function maybeBatCursor(dt) {
-  const c = env.cursor, s = pixelCat.scale;
+  const c = env.cursor, s = catArt.scale;
   const close = c.x >= 0 && Math.hypot(c.x - cat.x, c.y - (cat.y - 20 * s)) < 200 * s / 3;
   cat.excite = Math.max(0, Math.min(2, (cat.excite || 0) + (close && cursorSpeed > 4 ? Math.min(cursorSpeed, 40) / 20 : -0.5) * dt));
   cat.batCool = Math.max(0, (cat.batCool || 0) - dt);
@@ -310,7 +323,11 @@ function decide() {
   const lvl = interest();
   const awake = env.idle < 20;
   const hungryBowl = toyOf('food');
-  if (hungryBowl && lvl > 0) { setState('toBowl', 8); return; }
+  if (hungryBowl && lvl > 0) {
+    if (!canReachBowl(hungryBowl)) serve(hungryBowl);
+    else if (cat.state === 'eat') return setState('eat', 3); // another helping
+    setState('toBowl', 8); return;
+  }
   if (cat.state === 'eat') return setState('lick', rand(3, 6)); // a wash after every meal
   const toy = lvl > 0 && chaseTarget();
   if (toy) { setState('chase', rand(4, 8)); return; }
@@ -347,7 +364,7 @@ function decide() {
     const goal = places[Math.floor(Math.random() * places.length)];
     if (goal) {
       setState('explore', 40);
-      cat.daring = true; cat.goal = { x: rand(goal.x0 + pixelCat.padding, goal.x1 - pixelCat.padding), y: goal.y };
+      cat.daring = true; cat.goal = { x: rand(goal.x0 + catArt.padding, goal.x1 - catArt.padding), y: goal.y };
       return;
     }
   }
@@ -368,25 +385,26 @@ function spawnCup() {
 function moveToward(tx, stop) {
   const dx = tx - cat.x;
   cat.dir = dx >= 0 ? 1 : -1;
-  cat.vx = Math.abs(dx) > stop ? cat.dir * speed() : 0;
+  // Slows for the last few steps instead of stopping dead.
+  cat.vx = Math.abs(dx) > stop ? cat.dir * Math.min(speed(), Math.max(speed() * 0.35, (Math.abs(dx) - stop) * 5)) : 0;
   return Math.abs(dx) <= stop;
 }
 
 function update(dt) {
   cat.stateTime += dt; cat.t += dt;
-  const c = env.cursor, w = winTop(), u = pixelCat.scale / 3;
+  const c = env.cursor, w = winTop(), u = catArt.scale / 3;
   cat.watch = false;
   maybeBatCursor(dt);
 
   switch (cat.state) {
     case 'walk':
       if (cat.onWindow) { if (!onWinRange(cat.x + cat.dir * 20)) cat.dir *= -1; }
-      else if ((cat.dir < 0 && cat.x <= pixelCat.padding) || (cat.dir > 0 && cat.x >= env.width - pixelCat.padding)) cat.dir *= -1;
+      else if ((cat.dir < 0 && cat.x <= catArt.padding) || (cat.dir > 0 && cat.x >= env.width - catArt.padding)) cat.dir *= -1;
       cat.vx = cat.dir * speed() * 0.6;
       break;
     case 'zoom': // a mad dash with sudden about-turns and hops
       if (cat.onWindow) { if (!onWinRange(cat.x + cat.dir * 20)) cat.dir *= -1; }
-      else if ((cat.dir < 0 && cat.x <= pixelCat.padding) || (cat.dir > 0 && cat.x >= env.width - pixelCat.padding)) cat.dir *= -1;
+      else if ((cat.dir < 0 && cat.x <= catArt.padding) || (cat.dir > 0 && cat.x >= env.width - catArt.padding)) cat.dir *= -1;
       if (!cat.air && Math.random() < 0.7 * dt) cat.dir *= -1;
       if (!cat.air && Math.random() < 0.6 * dt) { cat.vy = -rand(300, 450) * Math.sqrt(u); cat.air = true; }
       cat.vx = cat.dir * speed() * 2.2;
@@ -458,13 +476,23 @@ function update(dt) {
     case 'toBowl': {
       const b = toyOf('food');
       if (!b) { setState('sit', 2); break; }
-      if (moveToward(b.x, 20)) { setState('eat', 4); }
+      if (cat.onWindow) { cat.onWindow = false; cat.ignoreWin = true; } // dinner is on the floor: hops down
+      cat.daring = true; // and worth any climb
+      if (travel({ x: mealSpot(b), y: b.y }, Math.max(3, speed() * dt), dt) && !cat.air && cat.vy === 0 && surfaceAt(cat.x, cat.y) === surfaceAt(b.x, b.y)) {
+        cat.dir = b.x >= cat.x ? 1 : -1; cat.vx = 0;
+        setState('eat', 3);
+      }
       break;
     }
     case 'eat': {
       const b = toyOf('food');
-      if (b && cat.stateTime > cat.dur - 0.1) { b.food--; if (b.food <= 0) toys = toys.filter((t) => t !== b); }
-      cat.vx = 0; break;
+      cat.vx = 0;
+      if (!b) break;
+      b.bite = Math.min(1, cat.stateTime / cat.dur);
+      if (b.bite < 1) break;
+      b.food--; b.bite = 0;
+      if (b.food <= 0) Object.assign(b, { kind: 'bowl', life: 3.2 }); // licked clean, and cleared away in a moment
+      break;
     }
     case 'toCup': {
       const cup = toyOf('cup');
@@ -508,11 +536,12 @@ function update(dt) {
   cat.swat = Math.max(0, cat.swat - dt);
   updateToys(dt);
   if (cat.stateTime > cat.dur && !['jump', 'climb', 'ready', 'settle'].includes(cat.state)) { cat.vx = 0; decide(); }
+  catArt.animate(cat, dt);
 }
 
 // Eyes on whatever has the cat's attention, and a slow blink for a cursor resting quietly nearby.
 function lookAround(dt) {
-  const u = pixelCat.scale / 3, hunting = ['chase', 'stalk', 'ready'].includes(cat.state) || (cat.state === 'jump' && cat.landThen === 'chase');
+  const u = catArt.scale / 3, hunting = ['chase', 'stalk', 'ready'].includes(cat.state) || (cat.state === 'jump' && cat.landThen === 'chase');
   const yarn = toyOf('yarn'), cursor = env.cursor.x >= 0 ? env.cursor : null;
   const near = cursor && Math.hypot(cursor.x - cat.x, cursor.y - (cat.y - 20 * u)) < 300 * u;
   let target = null;
@@ -533,9 +562,14 @@ function lookAround(dt) {
 // Gravity, landing on floors, and riding on top of the active window.
 function physics(dt, w) {
   const prevY = cat.y;
+  if (!cat.air) { // picks up speed over the first few steps, and again after turning round
+    const u = catArt.scale / 3, limit = (cat.vx * cat.pace > 0 ? Math.max(Math.abs(cat.pace), 40 * u) : 40 * u) + 900 * u * dt;
+    cat.vx = Math.max(-limit, Math.min(limit, cat.vx));
+  }
+  cat.pace = cat.vx;
   cat.vy += G * dt;
   cat.y += cat.vy * dt;
-  cat.x = Math.max(pixelCat.padding, Math.min(env.width - pixelCat.padding, cat.x + cat.vx * dt));
+  cat.x = Math.max(catArt.padding, Math.min(env.width - catArt.padding, cat.x + cat.vx * dt));
   const fl = catFloorAt(cat.x, prevY);
   if (w && !cat.ignoreWin && cat.vy >= 0 && onWinRange(cat.x) && prevY <= w.y + 6 && cat.y >= w.y) {
     cat.y = w.y; cat.vy = 0; cat.onWindow = true; cat.air = false;
@@ -563,8 +597,13 @@ function updateToys(dt) {
         t.y = fl; t.vy *= -0.5; t.vx *= 0.8; if (Math.abs(t.vy) < 40) t.vy = 0;
       }
       if (t.x < 20 || t.x > env.width - 20) t.vx *= -1;
+      if (t.kind === 'yarn') {
+        t.roll = (t.roll || 0) + t.vx * dt / YARN_RADIUS;
+        if (Math.abs(t.vx) > 5) t.lead = t.vx > 0 ? -1 : 1; // the loose end trails behind
+      }
     }
-    if (t.kind === 'laser') { t.life -= dt; if (t.life <= 0) t.dead = true; }
+    if (t.kind === 'food') t.age += dt;
+    if (t.kind === 'laser' || t.kind === 'bowl') { t.life -= dt; if (t.life <= 0) t.dead = true; }
   }
   toys = toys.filter((t) => !t.dead);
   // A yarn ball that has stopped is boring after a while.
@@ -575,38 +614,41 @@ function updateToys(dt) {
 const splats = [];
 
 // ---- drawing ----
-function ell(x, y, rx, ry, col) { ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill(); }
+// The canvas has a pixel for every device pixel, so the smooth artwork stays crisp on scaled displays. Everything is
+// still drawn in overlay coordinates (CSS pixels). A desktop too big for one canvas gets fewer pixels rather than none.
+const MAX_CANVAS = 16384;
+function fitCanvas() {
+  const { width, height } = env, ratio = Math.min(devicePixelRatio || 1, MAX_CANVAS / width, MAX_CANVAS / height);
+  const w = Math.round(width * ratio), h = Math.round(height * ratio);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  if (canvas.style.width !== `${width}px` || canvas.style.height !== `${height}px`) { canvas.style.width = `${width}px`; canvas.style.height = `${height}px`; }
+  ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
+}
 
 function drawToys() {
   for (const t of toys) {
-    if (t.kind === 'yarn') {
-      ell(t.x, t.y - 12, 12, 12, '#d33'); ctx.strokeStyle = '#a11'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(t.x, t.y - 12, 8, 0.5, 4); ctx.stroke();
-    } else if (t.kind === 'laser') {
-      ell(env.cursor.x, env.cursor.y, 6, 6, 'rgba(255,0,0,0.9)'); ell(env.cursor.x, env.cursor.y, 12, 12, 'rgba(255,0,0,0.25)');
-    } else if (t.kind === 'food') {
-      const y = t.y;
-      ell(t.x, y - 6, 28, 8, '#4a8'); ell(t.x, y - 10, 22, 5, '#c84');
-      ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.fillText('•'.repeat(t.food), t.x - t.food * 3, y - 14);
-    } else if (t.kind === 'cup') {
-      ctx.fillStyle = '#eee'; ctx.fillRect(t.x - 9, t.y - 20, 18, 20); ctx.strokeStyle = '#999'; ctx.strokeRect(t.x - 9, t.y - 20, 18, 20);
-    }
+    if (t.kind === 'yarn') props.yarn(ctx, t, YARN_RADIUS);
+    else if (t.kind === 'food' || t.kind === 'bowl') props.meal(ctx, t, catArt.scale, cat.t);
+    else if (t.kind === 'cup') props.cup(ctx, t);
   }
 }
 
 function draw(dt) {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  fitCanvas();
+  ctx.clearRect(0, 0, env.width, env.height);
   drawToys();
   for (const t of toys) if (t.splat) splats.push(t.splat);
   toys.forEach((t) => delete t.splat);
   for (let i = splats.length - 1; i >= 0; i--) {
     const p = splats[i]; p.life -= dt;
-    if (p.life <= 0) { splats.splice(i, 1); continue; }
-    ctx.globalAlpha = Math.min(1, p.life); ctx.fillStyle = '#ddd';
-    for (let k = 0; k < 6; k++) ctx.fillRect(p.x - 18 + k * 7, p.y - 3, 5, 3);
-    ctx.globalAlpha = 1;
+    if (p.life <= 0) splats.splice(i, 1); else props.smash(ctx, p);
   }
-  pixelCat.draw(ctx, cat);
+  // An eating cat has its muzzle in the bowl: crumbs fly up behind its head, and the front of the bowl hides its chin.
+  const dinner = cat.state === 'eat' && toyOf('food');
+  if (dinner) props.crumbs(ctx, dinner, catArt.scale, cat.t);
+  catArt.draw(ctx, cat);
+  if (dinner) props.meal(ctx, dinner, catArt.scale, cat.t, { front: true });
+  if (toyOf('laser') && env.cursor.x >= 0) props.laser(ctx, env.cursor.x, env.cursor.y, cat.t);
 }
 
 // ---- right-click menu ----
@@ -616,17 +658,23 @@ let pointer = null, overCat = false;
 addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY, at: performance.now() }; });
 addEventListener('contextmenu', (e) => {
   e.preventDefault();
-  if (pixelCat.hit(cat, e.clientX, e.clientY)) window.catApi.showCatMenu();
+  if (catArt.hit(cat, e.clientX, e.clientY)) window.catApi.showCatMenu();
 });
 function updateHover() {
   const p = pointer && performance.now() - pointer.at < 100 ? pointer : env.cursor;
-  const over = p.x >= 0 && pixelCat.hit(cat, p.x, p.y);
+  const over = p.x >= 0 && catArt.hit(cat, p.x, p.y);
   if (over !== overCat) { overCat = over; window.catApi.setCatHover(over); }
 }
 
-let last = performance.now();
+// A resting cat only breathes and blinks, so it needs far fewer frames than a running one; that saves power all day.
+function frameTime() {
+  const playing = toys.some((t) => t.kind !== 'cup' || t.falling) || splats.length || cat.vx || cat.vy || cat.swat || cat.rig?.mix < 1;
+  return playing ? 0 : cat.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug'].includes(cat.state) ? 1 / 30 : 0;
+}
+let last = performance.now(), undrawn = Infinity;
 (function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (canvas.width !== env.width || canvas.height !== env.height) { canvas.width = env.width; canvas.height = env.height; }
-  update(dt); draw(dt); updateHover(); requestAnimationFrame(loop);
+  update(dt); undrawn += dt;
+  if (undrawn >= frameTime() - 0.004) { draw(Math.min(undrawn, 0.05)); undrawn = 0; }
+  updateHover(); requestAnimationFrame(loop);
 })(last);

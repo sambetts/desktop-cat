@@ -13,7 +13,8 @@
   canvas { display: block; margin-top: 8px; border-radius: 8px; }
 </style>
 <script src="../../renderer/coats.js"></script>
-<script src="../../renderer/pixel-cat.js"></script>
+<script src="../../renderer/cat-motion.js"></script>
+<script src="../../renderer/cat-art.js"></script>
 <script src="designs.js"></script>
 <h1>Desktop Cat: design prototypes</h1>
 <p>Each row is one design, animated. Pick a coat to compare; the first row is the cat the app draws now.</p>
@@ -26,7 +27,7 @@
   const designs = [{ id: 'app', name: 'In the app', blurb: 'The cat Desktop Cat draws today, for comparison' }, ...catDesigns.list];
 
   function cell(ctx, id, coat, pose, x, y, scale, t, blink) {
-    if (id === 'app') pixelCat.drawCoat(ctx, { x, y, t, dir: 1, vx: 0, vy: 0, air: false, swat: 0, ...APP[pose] }, coat, scale);
+    if (id === 'app') catArt.drawCoat(ctx, { x, y, t, dir: 1, vx: 0, vy: 0, air: false, swat: 0, ...APP[pose] }, coat, scale);
     else catDesigns.draw(ctx, id, coat, pose, { x, y, scale, t, blink });
   }
   function row(canvas, id, coats, scale, t, blink) {
