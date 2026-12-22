@@ -508,8 +508,9 @@ const catArt = (() => {
   }
 
   // ---- the whole cat ----
-  // `extras` are the soft shadow and the Zs, which aren't part of the cat you can click on.
-  function render(ctx, cat, c, scale, { extras = true, clip = true } = {}) {
+  // `extras` are the soft shadow and the Zs, which aren't part of the cat you can click on. `paws` draws only its front paws,
+  // to go over something the rest of it is behind.
+  function render(ctx, cat, c, scale, { extras = true, clip = true, paws = false } = {}) {
     const still = reducedMotion.matches, now = catMotion.current(cat, scale, still), { key, room, side, pose } = now, t = still ? 0 : cat.t || 0;
     const view = facing(now), [cos, sin] = view.front, rearSin = view.rear[1];
     const [hx, hy] = view.at(pose.hx, pose.hy, 0, view.head), p = { ...pose, hx, hy, yaw: now.yaw, gazeX: now.gaze, tilt: pose.tilt * cos, hand: side, lit: cos };
@@ -519,7 +520,8 @@ const catArt = (() => {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
     const legs = { hf: hindLeg(pose, false, view), ff: frontLeg(pose, false, view), hn: hindLeg(pose, true, view), fn: frontLeg(pose, true, view) }, body = torso(pose, view), tail = tailBones(pose, t, room, view);
-    if (extras && key !== 'air' && key !== 'climb' && p.floor < 6) {
+    if (paws) { const only = new Path2D(); for (const { paw: q } of [legs.fn, legs.ff]) if (q.y < -13.2) disc(only, q.x, q.y, q.rx + LINE, q.ry + LINE, q.a); ctx.clip(only); extras = false; }
+    if (extras && key !== 'box' && key !== 'air' && key !== 'climb' && p.floor < 6) {
       ctx.save(); ctx.globalAlpha *= 1 - Math.max(0, p.floor) / 6; // no shadow while it hangs from a ledge
       for (const [x, r] of key === 'loaf' || key === 'sleep' || key === 'knead' ? [[-cos, lerp(17, 10, sin)]] : [[p.px * view.rear[0], 9], [(p.cx + 1) * cos, 8]]) {
         ctx.save(); ctx.translate(x, -0.75); ctx.scale(1, 0.085); ctx.fillStyle = glow(ctx, 0, 0, r, [[0, 'rgba(20,14,30,0.4)'], [0.6, 'rgba(20,14,30,0.26)'], [1, 'rgba(20,14,30,0)']]); ctx.fillRect(-r, -r, r * 2, r * 2); ctx.restore();
@@ -550,8 +552,8 @@ const catArt = (() => {
       fill(ctx, legShape(legs.fn, LINE), gradient(ctx, ...shoulder.slice(0, 2), ...elbow.slice(0, 2), [[0, alpha(c.body.line, 0)], [0.45, alpha(c.body.line, 0)], [0.9, c.body.line]]));
       drawLeg(ctx, legs.fn, c, 0);
     }
-    if (extras && key === 'sleep') drawZs(ctx, t, side, c);
-    if (extras && ['petted', 'cosy', 'belly'].includes(key) && !(cat.huff > 0.3 || cat.kick > 0)) drawHearts(ctx, t, Math.min(1, (cat.stateTime ?? 1) * 2 + (key === 'belly')));
+    if (extras && (key === 'sleep' || (key === 'box' && cat.mood === 'doze'))) drawZs(ctx, t, side, c);
+    if (extras && (['petted', 'cosy', 'belly'].includes(key) || (key === 'box' && cat.state === 'petted')) && !(cat.huff > 0.3 || cat.kick > 0)) drawHearts(ctx, t, Math.min(1, (cat.stateTime ?? 1) * 2 + (key === 'belly')));
     ctx.restore();
   }
   // Zs drift up from a sleeping cat, growing and fading. They read the right way round whichever way it faces.

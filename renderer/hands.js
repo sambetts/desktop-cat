@@ -48,6 +48,7 @@ function carryStep(dt) {
   cat.lift = { x: cat.lift.x * up, y: cat.lift.y * up };
   if (p.x >= 0) { cat.x = p.x + cat.dir * SCRUFF.x * s + cat.lift.x; cat.y = p.y + SCRUFF.y * s + cat.lift.y; }
   keepCatVisible();
+  if (cat.inBox && (cat.y + 13 * s < boxRim(cat.inBox) || Math.abs(cat.x - cat.inBox.x) > 19 * s)) cat.inBox = null; // lifted out
   const near = 1 - Math.exp(-dt * 14), v = { x: (cat.x - was.x) / dt, y: (cat.y - was.y) / dt }, last = cat.fling;
   cat.fling = { x: last.x + (v.x - last.x) * near, y: last.y + (v.y - last.y) * near };
   // It swings behind the hand like a pendulum: swing is the angle, and sway how fast that is changing.
@@ -79,7 +80,7 @@ function dropGrip() { if (grip?.cat === cat) grip = null; }
 // ---- stroking ----
 // Stroke the cat and it leans into the hand with its eyes shut; keep going and it may roll over for a belly rub. Go on too
 // long and its ears go back and its tail lashes, and then you get a gentle swat, or your hand hugged and kicked.
-const FUSSABLE = new Set(['sit', 'loaf', 'lick', 'smug', 'stretch', 'sleep', 'walk', 'investigate', 'explore', 'settle']);
+const FUSSABLE = new Set(['box', 'sit', 'loaf', 'lick', 'smug', 'stretch', 'sleep', 'walk', 'investigate', 'explore', 'settle']);
 const enjoying = (c = cat) => c.state === 'petted' || c.state === 'belly';
 function feelHand(dt) {
   const p = hand(), last = cat.hand, s = catArt.scale;
@@ -110,7 +111,7 @@ function enjoyFuss(dt) {
 behaviours.petted = (dt) => {
   if (!enjoyFuss(dt)) return;
   if (cat.bliss > cat.patience) { cat.petCool = rand(6, 10); cat.huff = 0; startBat('cursor', 1); } // that's enough
-  else if (!cat.low && cat.bliss > 3.5 && cat.bliss < cat.patience - 3 && Math.random() < 0.55 * dt) setState('belly', Infinity);
+  else if (!cat.low && !cat.inBox && cat.bliss > 3.5 && cat.bliss < cat.patience - 3 && Math.random() < 0.55 * dt) setState('belly', Infinity);
 };
 behaviours.belly = (dt) => {
   if (cat.kick > 0) {

@@ -253,10 +253,42 @@ const props = (() => {
     }
     ctx.restore();
   }
+  // A cardboard box, in cat units like the bowl and in two halves, so the cat can sit inside with its paws over the edge.
+  const BOX = { half: 17, height: 15 };
+  function box(ctx, b, scale, { front = false } = {}) {
+    const { half: w, height: h } = BOX, shape = (...points) => path((p) => { points.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y))); p.closePath(); });
+    const still = reducedMotion.matches, squash = still ? 0 : Math.sin(clamp(b.land / 0.3, 0, 1) * Math.PI) * 0.07, shake = still || !b.rustle ? 0 : Math.sin(b.rustle * 46) * 0.022 * Math.min(1, b.rustle * 4);
+    ctx.save(); ctx.translate(Math.round(b.x), Math.round(b.y)); ctx.scale(scale * (1 + squash), scale * (1 - squash)); ctx.transform(1, 0, shake, 1, 0, 0); ctx.lineCap = ctx.lineJoin = 'round';
+    const draw = (p, style, width = 1) => { stroke(ctx, p, LINE, width); fill(ctx, p, style); };
+    if (!front) {
+      if (!b.vy) shadow(ctx, 24, 0.42);
+      // Flaps folded back at the back and out to the sides, and the dark inside.
+      draw(shape([-w + 2, -h - 2.6], [w - 2, -h - 2.6], [w - 4, -h - 8.2], [-w + 4, -h - 8.2]), blend(ctx, 0, -h - 8.2, 0, -h - 2.6, '#c99a63', '#a87643'));
+      for (const side of [-1, 1]) draw(shape([side * w, -h], [side * (w - 2), -h - 2.6], [side * (w + 5), -h - 6], [side * (w + 7.6), -h - 3]), side < 0 ? '#dcb079' : '#c4925a');
+      draw(shape([-w, -h], [-w + 2, -h - 2.6], [w - 2, -h - 2.6], [w, -h], [w, -2], [-w, -2]), blend(ctx, 0, -h - 2.6, 0, -4, '#7d5633', '#4f341f'));
+    } else {
+      const side = shape([-w, -h], [w, -h], [w - 0.5, -0.5], [-w + 0.5, -0.5]);
+      draw(side, blend(ctx, -w, 0, w, 0, '#dfb47c', '#d3a467', '#bd8b52'));
+      ctx.save(); ctx.clip(side);
+      for (let i = 0; i < 16; i++) stroke(ctx, path((p) => { const x = -w + 1 + i * 2.2; p.moveTo(x, -h); p.lineTo(x, 0); }), 'rgba(120,76,36,0.09)', 0.5); // corrugations
+      ctx.fillStyle = blend(ctx, 0, -5, 0, 0, 'rgba(84,48,20,0)', 'rgba(84,48,20,0.35)'); ctx.fillRect(-w, -5, w * 2, 5);
+      ctx.fillStyle = 'rgba(255,240,205,0.42)'; ctx.fillRect(-3, -h, 6, h); // tape
+      ctx.save(); ctx.translate(-10.4, -4.4); // a paw print, and this way up
+      fill(ctx, path((p) => { p.ellipse(0, 0.5, 1.7, 1.3, 0, 0, TAU); for (const [x, y] of [[-2, -0.8], [-0.75, -1.7], [0.75, -1.7], [2, -0.8]]) { p.moveTo(x + 0.62, y); p.ellipse(x, y, 0.62, 0.78, x * 0.18, 0, TAU); } }), 'rgba(104,62,30,0.62)'); ctx.restore();
+      for (const x of [8.6, 11.8]) stroke(ctx, path((p) => { p.moveTo(x, -2.6); p.lineTo(x, -6.4); p.moveTo(x - 1.1, -5.2); p.lineTo(x, -6.6); p.lineTo(x + 1.1, -5.2); }), 'rgba(104,62,30,0.62)', 0.7);
+      ctx.restore();
+      // The front flap hangs down over the edge.
+      const flap = shape([-w, -h], [w, -h], [w - 2.4, -h + 4.8], [-w + 2.4, -h + 4.8]);
+      ctx.save(); ctx.translate(0.3, 0.9); fill(ctx, flap, 'rgba(84,48,20,0.3)'); ctx.restore();
+      draw(flap, blend(ctx, 0, -h, 0, -h + 4.8, '#edc994', '#d9ac72'), 0.7);
+      stroke(ctx, path((p) => { p.moveTo(-w + 0.6, -h + 0.45); p.lineTo(w - 0.6, -h + 0.45); }), 'rgba(255,245,222,0.7)', 0.5);
+    }
+    ctx.restore();
+  }
   function laser(ctx, x, y, t) {
     const pulse = reducedMotion.matches ? 1 : 1 + Math.sin(t * 9) * 0.08, r = 17 * pulse;
     ctx.fillStyle = glow(ctx, x, y, r, [[0, 'rgba(255,255,255,1)'], [0.14, 'rgba(255,190,190,1)'], [0.3, 'rgba(255,24,40,0.95)'], [0.5, 'rgba(255,0,30,0.4)'], [1, 'rgba(255,0,30,0)']]);
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  return { MENU, BOWL, meal, crumbs, yarn, cup, smash, laser };
+  return { MENU, BOWL, BOX, box, meal, crumbs, yarn, cup, smash, laser };
 })();

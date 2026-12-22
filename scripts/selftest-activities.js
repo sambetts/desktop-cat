@@ -189,6 +189,77 @@ function checkTouch(k) {
   return { frames: k.frames, checked: k.checked, png: k.sheet() };
 }
 
+// The cardboard box: sniffed, got into, slept in, sprung out of, and taken away again.
+function checkBox(k) {
+  const { s, u, middle, home } = k, box = () => toyOf('box'), put = (x, y) => { toys = [{ kind: 'box', x, y, vy: 0, land: 0, rustle: 0, novel: true }]; return toys[0]; };
+  // Wherever the cat is, the box lands on that screen's floor, all of it in view.
+  for (const f of k.floors) for (const x of [f.x0 + catArt.padding, (f.x0 + f.x1) / 2, f.x1 - catArt.padding]) {
+    k.pose(x, f.y, 'sit'); toys = []; toggleBox();
+    for (let t = 0; t < 2; t += k.step) updateToys(k.step);
+    const b = box(), reach = 25 * s;
+    if (b.y !== f.y || b.x - reach < f.x0 || b.x + reach > f.x1) k.fail(`The box must land on the cat's screen (${b.x}, ${b.y})`);
+    if (f.x1 - f.x0 > 12 * catArt.padding && Math.abs(b.x - x) < 30 * u) k.fail('The box must not land on the cat');
+  }
+  // In it goes. Below the rim nothing of the cat may show outside the box or in front of it, but for its paws on the edge.
+  const w = 90 * s, h = 60 * s, image = document.createElement('canvas'); image.width = w; image.height = h;
+  const x = image.getContext('2d', { willReadFrequently: true });
+  const shot = (all) => { const kept = [...cats], b = box(); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h); x.translate(w / 2 - b.x, h - 4 * s - b.y); if (!all) cats.length = 0; scene(x, 0); cats.push(...(all ? [] : kept)); return x.getImageData(0, 0, w, h).data; };
+  const hidden = () => {
+    const both = shot(true), alone = shot(false), from = h - 4 * s - (props.BOX.height - 4.2) * s;
+    for (let i = Math.ceil(from) * w * 4; i < both.length; i += 4) if (Math.abs(both[i] - alone[i]) + Math.abs(both[i + 3] - alone[i + 3]) > 40) k.fail(`The box must hide the cat inside it (pixel ${i / 4 % w}, ${Math.floor(i / 4 / w)} while ${cat.state}/${cat.mood})`);
+  };
+  put(middle + 200 * u, home.y);
+  k.pose(middle, home.y, 'sit', { dur: 0.1 });
+  const moods = new Set();
+  const into = k.run('Into the box', 30, () => moods.has('duck') && moods.has('doze') && cat.stateTime > 1, () => {
+    env.idle = moods.has('duck') ? 25 : 0; // nobody about: it nods off
+    if (cat.state === 'sniff') k.snap('What is it?');
+    if (!cat.inBox || cat.air) return;
+    moods.add(cat.mood); hidden();
+    if (cat.x !== box().x && cat.state === 'box' && cat.stateTime > 0.5) k.fail('The cat must sit in the middle of its box');
+    if (cat.stateTime > 1 && cat.moodFor < 1) k.snap(cat.mood === 'peek' ? 'If I fits' : 'Hiding');
+  });
+  for (const state of ['toBox', 'sniff', 'ready', 'jump', 'box']) if (!into.has(state)) k.fail(`The cat must ${state} on its way into the box, not just ${[...into].join('/')}`);
+  k.run('Dozing', 3, () => cat.rig.pose.lid > 0.99 && cat.t % 4 > 3); k.snap('Fast asleep'); env.idle = 0;
+  // Stroked in its box it stays put.
+  const stroke = (t) => k.point(cat.x + 2 * s + Math.sin(t * 9) * 5 * s, cat.y - 26 * s);
+  k.run('Stroked in the box', 8, () => cat.state === 'petted' && cat.stateTime > 1.5, stroke); hidden(); k.snap('A fuss in the box');
+  pointer = null; env.cursor = { x: -1, y: -1 }; updateHover();
+  k.run('Left in peace', 6, () => cat.state === 'box');
+  // A ball rolling past gets ambushed.
+  getComfy();
+  toys.push({ kind: 'yarn', x: box().x + 150 * u, y: home.y - 60 * u, vx: -160 * u, vy: 0 });
+  const pounced = k.run('Ambush', 8, () => !cat.inBox && cat.air, () => { const y = toyOf('yarn'); if (y) y.idle = 0; if (cat.duck > 0.8) k.snap('Something coming...'); });
+  if (!pounced.has('box')) k.fail('The cat must wait in its box for the ball');
+  k.run('Out it comes', 1, () => cat.vy > 0); k.snap('Surprise!');
+  // Dinner gets it out too.
+  toys = toys.filter((t) => t.kind === 'box'); k.pose(box().x, home.y, 'sit', { inBox: box() }); getComfy();
+  toys.push({ kind: 'food', meal: 'kibble', food: 1, bite: 0, age: 0, x: middle - 300 * u, y: home.y });
+  k.run('Called to dinner', 20, () => cat.state === 'eat' && !cat.inBox);
+  // Taken away from under it.
+  toys = []; put(middle, home.y); k.pose(middle, home.y, 'sit', { inBox: box() }); getComfy();
+  toggleBox();
+  if (box() || cat.inBox) k.fail('Clearing the box away must let the cat out');
+  k.run('Where did it go?', 3, () => !cat.air && cat.y === home.y);
+  // Lifted out of it, and dropped back in.
+  put(middle, home.y); k.pose(middle, home.y, 'sit', { inBox: box() }); getComfy(); update(k.step);
+  const head = { x: Math.round(cat.x + cat.dir * 3 * s), y: Math.round(cat.y - 24 * s) };
+  k.press('pointerdown', head.x, head.y, 1);
+  for (let i = 1; i <= 40; i++) { k.press('pointermove', head.x, head.y - i * 8 * u, 1); update(k.step); k.visible('Lifted out'); }
+  if (cat.inBox) k.fail('A cat lifted out of the box must be out of it');
+  for (let i = 0; i < 30; i++) { k.press('pointermove', Math.round(middle + cat.dir * -2 * s), head.y - 320 * u, 1); update(k.step); }
+  k.press('pointerup', Math.round(middle + cat.dir * -2 * s), head.y - 320 * u, 0);
+  k.run('Dropped in', 3, () => cat.state === 'box' && cat.inBox === box()); hidden(); k.snap('Dropped in');
+  // A box on the screen above is worth the climb; and one left where there's no screen any more goes back on a floor.
+  const above = k.floors.reduce((a, b) => (b.y < a.y ? b : a));
+  put((above.x0 + above.x1) / 2, above.y); k.pose(middle, home.y, 'toBox');
+  if (!k.run('Box upstairs', 60, () => cat.state === 'box').has('climb')) k.fail('A cat must climb to a box on the screen above');
+  const b = box(); b.x = env.width + 5000; b.y = -900; settleToys();
+  if (!k.floors.some((f) => b.y === f.y && b.x - 25 * s >= f.x0 && b.x + 25 * s <= f.x1)) k.fail('A box must not be lost when the screens change');
+  placeCat(); if (cat.inBox) k.fail('A cat that has been moved is not in the box');
+  return { frames: k.frames, checked: k.checked, png: k.sheet() };
+}
+
 // The purr is silent unless it is turned on, only plays for a contented cat, and stops when the fuss does.
 function checkPurr(k) {
   const audio = window.AudioContext, made = [];
@@ -220,7 +291,7 @@ function checkPurr(k) {
   } finally { purr.off(); window.AudioContext = audio; }
 }
 
-const checks = { touch: checkTouch, purr: checkPurr };
+const checks = { box: checkBox, touch: checkTouch, purr: checkPurr };
 // The code that runs one of the checks in the page, with the cat at the given size.
 const code = (name, scale, projection) => `(() => {
   const previous = catArt.scale;

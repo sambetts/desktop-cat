@@ -163,6 +163,7 @@ function menuTemplate({ summon = true } = {}) {
     { label: 'Toss a yarn ball', click: () => win.webContents.send('toy', 'yarn') },
     { label: 'Laser pointer (20s)', click: () => win.webContents.send('toy', 'laser') },
     { label: 'Fill food bowl', click: () => win.webContents.send('toy', 'food') },
+    { label: 'Put out or clear away the box', click: () => win.webContents.send('toy', 'box') },
     { type: 'separator' },
     { label: 'Settings…', click: openSettings },
     { label: 'Quit', role: 'quit' },

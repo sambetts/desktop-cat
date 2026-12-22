@@ -15,7 +15,7 @@ function receiveEnvironment(e) {
   if (prevCursor) cursorSpeed = Math.hypot(e.cursor.x - prevCursor.x, e.cursor.y - prevCursor.y);
   prevCursor = e.cursor; env = e;
   const layout = JSON.stringify(e.floors);
-  if (layout !== displayLayout) { displayLayout = layout; placeCat(); }
+  if (layout !== displayLayout) { displayLayout = layout; settleToys(); placeCat(); }
 }
 window.catApi.onEnv(receiveEnvironment);
 
@@ -44,7 +44,7 @@ const cats = [newCat()];
 let cat = cats[0]; // the cat being thought about: everything a cat does is written as if it were the only one
 function as(one, act) { const before = cat; cat = one; try { return act(); } finally { cat = before; } }
 const behaviours = {}; // what a cat does in each state, by state, for the states that aren't in update() below
-let toys = []; // yarn, bowl, cup, laser
+let toys = []; // yarn, bowl, cup, laser, box
 const surfaceAt = (x, y = cat.y) => {
   const spanning = env.floors.filter((f) => x >= f.x0 && x < f.x1);
   const containing = spanning.find((f) => y > (f.top ?? 0) && y <= f.y);
@@ -193,13 +193,14 @@ function travel(goal, stop, dt) {
 }
 
 function setState(s, dur) {
-  if (s !== cat.state) { cat.route = null; cat.pounce = null; cat.leap = null; cat.dribble = false; cat.daring = Math.random() < climbChance(); }
+  if (s !== cat.state) { cat.route = null; cat.pounce = null; cat.leap = null; cat.dribble = false; if (s !== 'box') cat.mood = null; cat.daring = Math.random() < climbChance(); }
   cat.state = s; cat.stateTime = 0; cat.dur = dur ?? rand(2, 5); cat.bat = null; cat.paw = null;
 }
 function jump(vy, vx = 0, then = null) { cat.vy = vy; cat.vx = vx; cat.air = true; cat.onWindow = false; setState('jump', 3); cat.landThen = then; }
 function land(dur) {
   if (cat.state !== 'jump') return;
   cat.vx = 0;
+  if (cat.inBox) return getComfy();
   const missed = cat.pounce && !cat.pounce.hit;
   if (missed) return setState('lick', rand(1.5, 3)); // a quick wash: "I meant to do that"
   setState(cat.landThen || 'sit', cat.landThen ? rand(3, 6) : dur);
@@ -220,7 +221,7 @@ function placeCat(point) {
   const home = env.floors.find((f) => f.primary) || env.floors[0];
   Object.assign(cat, {
     x: point ? point.x : (home.x0 + home.x1) / 2, y: point ? point.y : home.y, rig: null,
-    vx: 0, vy: 0, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, pounce: null, leap: null,
+    vx: 0, vy: 0, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, pounce: null, leap: null, inBox: null,
   });
   dropGrip();
   setState('sit', 5);
@@ -233,6 +234,7 @@ window.catApi.onToy((kind) => {
     const x = env.cursor.x > 0 ? env.cursor.x : 600, under = env.floors.filter((f) => x >= f.x0 && x < f.x1);
     toys.push({ kind, x, y: (under.length ? Math.min(...under.map((f) => f.top ?? 0)) : 0) + 100, vx: rand(-200, 200), vy: 0 });
   } else if (kind === 'laser') toys.push({ kind, life: 20 });
+  else if (kind === 'box') toggleBox();
   else if (kind === 'food') toys.push(serve({ kind, meal: props.MENU[meals++ % props.MENU.length], food: 5, bite: 0, age: 0 }));
 });
 
@@ -338,6 +340,7 @@ function decide() {
   if (cat.state === 'eat') return setState('lick', rand(3, 6)); // a wash after every meal
   const toy = lvl > 0 && chaseTarget();
   if (toy) { setState('chase', rand(4, 8)); return; }
+  if (temptedByBox(!awake || isNight())) return setState('toBox', 12);
   if (isNight() && lvl < 4) return nap(rand(30, 60));
   if (!awake && lvl < 4) {
     const r = Math.random();
@@ -406,6 +409,7 @@ function live(dt) {
   cat.stateTime += dt; cat.t += dt;
   const c = env.cursor, w = winTop(), u = catArt.scale / 3;
   cat.watch = false;
+  if (cat.inBox && !cat.air && !['box', 'petted', 'bat', 'held'].includes(cat.state)) getComfy();
   feelHand(dt);
   maybeBatCursor(dt);
 
@@ -460,7 +464,7 @@ function live(dt) {
     case 'ready': // the wiggle, then the leap
       cat.vx = 0;
       if (cat.stateTime < cat.dur) break;
-      if (cat.leap) jump(-cat.leap.vy);
+      if (cat.leap) jump(-cat.leap.vy, cat.leap.vx || 0);
       else if (toyOf('yarn')) pounce(toyOf('yarn'));
       else setState('sit', 2);
       break;
@@ -584,6 +588,8 @@ function physics(dt, w) {
   cat.vy += G * dt;
   cat.y += cat.vy * dt;
   cat.x = Math.max(catArt.padding, Math.min(env.width - catArt.padding, cat.x + cat.vx * dt));
+  if (cat.air) passRim(prevY);
+  if (cat.inBox && cat.vy > 0) { cat.vx = 0; cat.x += (cat.inBox.x - cat.x) * (1 - Math.exp(-dt * 14)); }
   const fl = catFloorAt(cat.x, prevY);
   if (w && !cat.ignoreWin && cat.vy >= 0 && onWinRange(cat.x) && prevY <= w.y + 6 && cat.y >= w.y) {
     cat.y = w.y; cat.vy = 0; cat.onWindow = true; cat.air = false;
@@ -616,6 +622,7 @@ function updateToys(dt) {
         if (Math.abs(t.vx) > 5) t.lead = t.vx > 0 ? -1 : 1; // the loose end trails behind
       }
     }
+    if (t.kind === 'box') boxStep(t, dt);
     if (t.kind === 'food') t.age += dt;
     if (t.kind === 'laser' || t.kind === 'bowl') { t.life -= dt; if (t.life <= 0) t.dead = true; }
   }
@@ -645,7 +652,17 @@ function drawToys(ctx) {
     if (t.kind === 'yarn') props.yarn(ctx, t, YARN_RADIUS);
     else if (t.kind === 'food' || t.kind === 'bowl') props.meal(ctx, t, catArt.scale, cat.t);
     else if (t.kind === 'cup') props.cup(ctx, t);
+    else if (t.kind === 'box') { props.box(ctx, t, catArt.scale); if (!boxed(t)) props.box(ctx, t, catArt.scale, { front: true }); }
   }
+}
+
+// A cat in a box can only be seen over the edge, bar the paws it has hooked over the front.
+function inBox(ctx, c) {
+  const b = c.inBox, s = catArt.scale, half = (props.BOX.half - 1) * s, rim = boxRim(b);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, env.width, rim); ctx.rect(b.x - half, rim, half * 2, b.y - rim); ctx.clip();
+  catArt.draw(ctx, c); ctx.restore();
+  props.box(ctx, b, s, { front: true });
+  if (c.state === 'box' || c.state === 'petted') catArt.draw(ctx, c, { paws: true });
 }
 
 function draw(dt) {
@@ -665,7 +682,7 @@ function scene(ctx, dt) {
   for (const c of [...cats].reverse()) {
     const dinner = c.state === 'eat' && toyOf('food');
     if (dinner) props.crumbs(ctx, dinner, catArt.scale, c.t);
-    catArt.draw(ctx, c);
+    if (c.inBox) inBox(ctx, c); else catArt.draw(ctx, c);
     if (dinner) props.meal(ctx, dinner, catArt.scale, c.t, { front: true });
   }
   if (toyOf('laser') && env.cursor.x >= 0) props.laser(ctx, env.cursor.x, env.cursor.y, cat.t);
@@ -673,10 +690,10 @@ function scene(ctx, dt) {
 
 // A resting cat only breathes and blinks, so it needs far fewer frames than a running one; that saves power all day.
 function frameTime() {
-  if (toys.some((t) => t.kind !== 'cup' || t.falling) || splats.length) return 0;
+  if (toys.some((t) => (t.kind === 'cup' ? t.falling : t.kind === 'box' ? t.vy || t.land || t.rustle : true)) || splats.length) return 0;
   return Math.min(...cats.map((c) => {
     if (c.vx || c.vy || c.swat || c.rig?.mix < 1 || c.rig?.tail[0] !== c.rig?.dir) return 0;
-    return c.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug'].includes(c.state) ? 1 / 30 : 0;
+    return c.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug', 'box'].includes(c.state) ? 1 / 30 : 0;
   }));
 }
 let last = 0, undrawn = Infinity;

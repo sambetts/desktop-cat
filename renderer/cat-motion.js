@@ -69,6 +69,15 @@ const catMotion = (() => {
     fnx: 1.6, fny: -17.2, fna: 128, ffx: 5, ffy: -19, ffa: 128, hnx: -7.6, hny: -17.4, hna: 150, hnk: 40, hfx: -12.4, hfy: -16.4, hfa: 150, hfk: 40,
     t0: -188, t1: -186, t2: -176, t3: -140, tl: 14, tw: 6, thigh: 5, yaw: 0.06, pitch: 0.05, lid: 1, smile: 1, roll: 128,
   });
+  // Having a sniff, nose out, ready to jump back.
+  const sniff = pose(stand, { px: -10, py: -13.4, cx: 4.8, cy: -12.6, hx: 14.6, hy: -18.4, tilt: 4, hnx: -12, hfx: -9.4, t0: -176, t1: -158, t2: -140, t3: -88, tw: 6, yaw: 0.6, pitch: 0.16, pupil: 0.8, ear: -0.08 });
+  // In a cardboard box, front paws hooked over the edge: sitting up, and ducked down with only its eyes and ears showing.
+  const box = pose(stand, {
+    px: -5.4, py: -7.6, pr: 6.2, mx: -3.4, my: -11.4, mr: 5.8, cx: 0.4, cy: -14, cr: 5.4, hx: 3, hy: -23.6, fnx: 5.4, fny: -12.4, fna: 10, ffx: 9.8, ffy: -12.8, ffa: 10,
+    hnx: -1, hnk: -172, hfx: 2, hfk: -172, t0: -165, t1: -110, t2: -84, t3: -40, tl: 19, tw: 4, yaw: 0.2,
+  });
+  const duck = pose(box, { my: -8.4, cx: 0.8, cy: -8.6, hx: 3.6, hy: -17.4, fny: -4, ffy: -4, pitch: -0.06, t0: -165, t1: -120, t2: -95, t3: -60, tl: 14, pupil: 1, ear: 0.1 });
+  const doze = pose(box, { cy: -13, hx: 5.4, hy: -19.4, tilt: 8, pitch: 0.18, lid: 1, smile: 1, ear: 0.08, tl: 13 });
   // Leaping: springing up, gathered at the top, and reaching for the ground.
   const rise = pose(stand, {
     px: -9.4, py: -12.6, mx: -2, my: -15.8, cx: 5.4, cy: -19, hx: 12.2, hy: -24.6, fnx: 14.4, fny: -11.4, fna: -28, ffx: 16.6, ffy: -13.6, ffa: -28,
@@ -136,15 +145,16 @@ const catMotion = (() => {
   function poseKey(cat) {
     if (cat.state === 'climb' || cat.state === 'held') return cat.state;
     if (cat.air || Math.abs(cat.vy) > 1) return 'air';
-    if (['sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready', 'belly'].includes(cat.state)) return cat.state;
+    if (cat.inBox && (cat.state === 'box' || cat.state === 'petted')) return 'box';
+    if (['sniff', 'sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready', 'belly'].includes(cat.state)) return cat.state;
     if (cat.state === 'petted') return cat.low ? 'cosy' : 'petted';
     if (Math.abs(cat.vx) > 1) return 'go';
     if (cat.state === 'settle') return (cat.stateTime || 0) > 1.9 ? 'knead' : 'settle';
     if (cat.state === 'lick' || cat.state === 'bat') return cat.state;
     return 'sit';
   }
-  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf };
-  const BLEND = { held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
+  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf, sniff, box };
+  const BLEND = { sniff: 0.3, box: 0.3, held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
 
   // The pose for this moment. `still` (reduced motion) stops the clock and the footwork.
   function target(cat, scale, rig, still) {
@@ -178,7 +188,16 @@ const catMotion = (() => {
     else if (key === 'loaf' || key === 'cosy' || key === 'sit' || key === 'lick' || key === 'eat') p.t3 += bump(fract(t / 5.3), 0.1, 0.42) * wave(t * 1.2) * 48;
     else if (key === 'go') { p.t2 += wave(phase - 0.15) * 9; p.t3 += wave(phase - 0.3) * 20; }
 
-    if (key === 'ready') {
+    if (key === 'box') {
+      const low = cat.duck || 0, asleep = cat.mood === 'doze', fuss = cat.state === 'petted';
+      if (asleep) p = { ...p, ...doze, breath: p.breath * 2 }; else if (low > 0.001) { const { breath } = p; p = { ...mix(p, duck, low), breath }; }
+      if (low > 0.5) p.t3 += flick(2.4, 40);
+      if (fuss) { p.lid = 1; p.smile = 1; p.pitch -= 0.1; p.tilt += still ? 0 : wave(t * 0.55) * 4; }
+      if (!still && !asleep) p.hy += wave(t * 0.4) * 0.25;
+    } else if (key === 'sniff') {
+      const snuff = still ? 0 : Math.max(0, wave(t * 2.6)) * (fract(t / 1.6) < 0.7 ? 1 : 0), lean = still ? 0 : wave(t * 0.45);
+      p.hx += lean * 1.1; p.hy += lean * 0.7 + snuff * 0.35; p.cx += lean * 0.4; p.pitch -= snuff * 0.07;
+    } else if (key === 'ready') {
       const wiggle = still ? 0 : wave(t * 3.1);
       p.px += wiggle * 1.15; p.mx += wiggle * 0.4; p.hnx += Math.max(0, wiggle) * 0.8; p.hfx -= Math.max(0, -wiggle) * 0.8;
       p.hny = -Math.max(0, wiggle) * 0.9; p.hfy = -Math.max(0, -wiggle) * 0.9; p.t1 += wiggle * 8;
@@ -264,7 +283,7 @@ const catMotion = (() => {
   }
 
   // Head, eyes and ears follow whatever has the cat's attention. The eyes lead and the head comes after them.
-  const FACES = new Set(['held', 'petted', 'cosy', 'sit', 'go', 'stalk', 'ready', 'loaf', 'climb', 'air', 'bat', 'knead', 'settle']);
+  const FACES = new Set(['box', 'sniff', 'held', 'petted', 'cosy', 'sit', 'go', 'stalk', 'ready', 'loaf', 'climb', 'air', 'bat', 'knead', 'settle']);
   function lookTarget(cat, scale) {
     if (!cat.look) return { x: 0, y: 0, on: 0 };
     const x = cat.look.x * cat.dir / scale, y = cat.look.y / scale + 24, d = Math.hypot(x, y, 26);
@@ -274,7 +293,7 @@ const catMotion = (() => {
     const look = rig ? rig.look : lookTarget(cat, scale);
     p.gazeX = look.x; p.gazeY = look.y;
     if (FACES.has(key)) {
-      const free = key === 'sit' ? 1 : key === 'loaf' || key === 'knead' ? 0.6 : key === 'petted' || key === 'cosy' ? 0.7 : 0.4;
+      const free = key === 'sit' || (key === 'box' && !cat.mood?.startsWith('doze')) ? 1 : key === 'box' ? 0 : key === 'loaf' || key === 'knead' ? 0.6 : key === 'petted' || key === 'cosy' ? 0.7 : 0.4;
       p.yaw = lerp(p.yaw, clamp(look.x * 0.85, -0.62, 0.72), look.on * free);
       p.pitch += clamp(look.y * 0.5, -0.34, 0.26) * look.on * free;
       p.tilt += look.on * free * look.x * look.y * -7;
