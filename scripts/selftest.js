@@ -78,6 +78,8 @@ app.whenReady().then(() => {
   const setContextMenu = Tray.prototype.setContextMenu;
   Tray.prototype.setContextMenu = function (menu) { trayMenu = menu; return setContextMenu.call(this, menu); };
 });
+let loginItems = 0;
+app.setLoginItemSettings = () => { loginItems++; };
 require('../main.js');
 
 function checkSprites(scale = 3) {
@@ -1252,6 +1254,11 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(output, 'cat-shot.png'), (await overlay.webContents.capturePage()).toPNG());
     fs.writeFileSync(path.join(output, 'cat-crossings.png'), Buffer.from((physicalCrossing || crossing).png, 'base64'));
 
+    stage = 'start-up';
+    assert.equal(loginItems, 0, 'Only the installed app may set itself to start at login');
+    const { appId } = require('../package.json').build;
+    assert.ok(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').includes(`const APP_ID = '${appId}'`), 'The app and its installer must agree on its ID');
+
     stage = 'right-click menu';
     await checkCatMenu(overlay);
     if (multiMonitor) {
@@ -1261,7 +1268,7 @@ app.whenReady().then(async () => {
       for (const id of [4, 2, 3, 1]) {
         const d = simulatedDisplays.find((d) => d.id === id), a = d.workArea;
         simulatedCursor = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
-        summon.click();
+        if (id === 2 || id === 1) app.emit('second-instance', {}, [], ''); else summon.click(); // starting the app again fetches the cat too
         const actual = await overlay.webContents.executeJavaScript('new Promise(resolve => setTimeout(() => resolve({ x: cat.x, y: cat.y, cursor: env.cursor }), 120))');
         const b = overlay.getBounds();
         const expected = mixedDpi ? {

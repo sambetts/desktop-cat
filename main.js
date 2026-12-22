@@ -7,6 +7,7 @@ const coats = require('./renderer/coats.js');
 let getActiveWindow = null;
 try { getActiveWindow = require('active-win'); } catch { /* optional: perching disabled */ }
 
+const APP_ID = 'io.github.sambetts.desktopcat'; // also in package.json, and as the start-at-login entry in build/installer.nsh
 const LEVELS = ['Ignore everything', 'Aloof', 'Curious', 'Playful', 'Play with everything'];
 const SIZES = ['Tiny', 'Small', 'Normal', 'Large', 'Huge', 'Giant']; // whole-pixel sprite scales 1–6
 const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, purr: false, breakMinutes: 0, coat: 'tabby', friend: null, scale: 3, customCats: [] };
@@ -45,10 +46,13 @@ function applySettings(patch) {
   if (settings.friend && !catExists(settings.friend)) settings.friend = null;
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
   fs.writeFileSync(settingsFile(), JSON.stringify(settings));
-  app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin });
+  startAtLogin();
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('settings', settings);
   if (tray) buildMenu();
 }
+
+// Only the installed app starts at login. Run from source this would start a bare Electron, in place of the installed one.
+function startAtLogin() { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin, name: APP_ID }); }
 
 const newCatId = () => `custom-${crypto.randomUUID()}`;
 const fileName = (name) => name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'cat';
@@ -193,9 +197,16 @@ function registerOverlayIpc() {
   win.webContents.on('render-process-gone', clickThrough);
 }
 
-app.whenReady().then(() => {
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID); // the installer gives its shortcuts the same one
+
+// One Desktop Cat is enough: starting it again just fetches the cat that's already here, in case it's lost.
+const first = app.requestSingleInstanceLock();
+if (!first) app.quit();
+app.on('second-instance', () => { if (win && !win.isDestroyed()) summonCat(); });
+
+if (first) app.whenReady().then(() => {
   load();
-  app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin });
+  startAtLogin();
   createWindow();
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png')).resize({ width: 22, height: 22 }));
   tray.setToolTip('Desktop Cat');

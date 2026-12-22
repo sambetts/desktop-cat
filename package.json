@@ -2,11 +2,14 @@
   "name": "desktop-cat",
   "version": "0.1.0",
   "description": "A cat that lives on your desktop",
+  "author": "sambetts",
+  "homepage": "https://github.com/sambetts/desktop-cat",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "npx --yes electron-builder@26 --publish never",
-    "icon": "node scripts/make-icon.js"
+    "dist:win": "npx --yes electron-builder@26 --publish never --win",
+    "icon": "node scripts/make-icon.js && electron scripts/make-app-icon.js"
   },
   "devDependencies": {
     "electron": "^44.4.5"
@@ -15,16 +18,41 @@
     "active-win": "^8.2.1"
   },
   "build": {
-    "appId": "com.example.desktopcat",
+    "appId": "io.github.sambetts.desktopcat",
     "productName": "Desktop Cat",
+    "copyright": "Copyright © 2026 sambetts",
     "files": [
       "main.js",
       "preload.js",
       "renderer/**",
-      "assets/**"
+      "assets/icon.png",
+      "!node_modules/active-win/{Sources,binding.gyp,build-tmp-*}{,/**}"
     ],
+    "publish": null,
+    "npmRebuild": false,
+    "beforePack": "./scripts/pack.js",
+    "afterPack": "./scripts/pack.js",
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "files": [
+        "main.js",
+        "!node_modules/active-win/main",
+        "!node_modules/active-win/lib/binding/napi-*-{darwin,linux}-*{,/**}"
+      ],
+      "electronLanguages": [
+        "en-US"
+      ]
+    },
+    "nsis": {
+      "artifactName": "Desktop-Cat-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
     },
     "mac": {
       "target": "dmg"

@@ -1,15 +1,32 @@
 # Desktop Cat
 
-A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires Node.js 22.12+.
+A cartoon tabby that lives on your desktop (Electron, cross-platform).
 
 <img src="assets/cat-lineup.png" width="788" alt="Desktop Cat's six built-in cartoon cats sitting in a row: Marmalade (ginger tabby), Midnight (black cat), Domino (tuxedo), Pebble (silver tabby), Mochi (Siamese) and Patches (calico).">
 
+## Installing on Windows
+- Run `Desktop-Cat-Setup-<version>.exe` (Windows 10 or later, 64-bit). It installs for you alone, without asking for an administrator, adds Start menu and desktop shortcuts, and starts the cat.
+- The installer isn't signed, so Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**, if you trust where you got it.
+- To update, run a newer installer over the top. Your settings and custom cats are kept, also when you uninstall; they're in `%APPDATA%\desktop-cat`.
+- Tick **Start at login** in settings to have the cat waiting for you. Starting the app again while it's running brings the cat to the screen your cursor is on.
+
+## Running from source
+Requires Node.js 22.12+.
+
     npm ci
     npm start          # tray icon, or right-click the cat: cat, size, interest level, toys, settings
-    npm run dist       # package with electron-builder (fetched on demand)
+    npm run dist:win   # build the Windows installer into dist/ (electron-builder is fetched on demand)
+    npm run dist       # the same for the system you're on
+    npm run icon       # redraw the tray and app icons
     npx electron scripts/selftest.js   # smoke test (use xvfb-run --no-sandbox on headless Linux)
     npx electron scripts/selftest.js --multi-monitor   # simulated mixed-DPI four-screen regression test
     # add --part=core, --part=climbing, --part=activities, --part=company or --part=friends to run just that part
+
+## Building the installer
+- `npm run dist:win` works on Windows, and on Linux or a Mac with Wine.
+- Raise `version` in `package.json` for each release; it names the installer. Leave `appId` alone, or Windows will treat the next version as a different app.
+- `scripts/pack.js` fetches `active-win`'s Windows binding if it's missing, and stops the build if it doesn't make it into the app, because the cat would never perch on a window.
+- To sign the installer, set `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder.
 
 ## Installing behind a restricted npm registry
 - The default install only needs `electron` and the optional `active-win`. `electron-builder` is not installed by `npm ci`; `npm run dist` downloads it with `npx`, so run packaging where the public npm registry is reachable.
