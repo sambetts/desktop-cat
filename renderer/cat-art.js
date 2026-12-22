@@ -113,6 +113,20 @@ const catArt = (() => {
   function inside(ctx, path, draw) { ctx.save(); ctx.clip(path); draw(); ctx.restore(); }
   function moved(path, x, y) { const p = new Path2D(); p.addPath(path, new DOMMatrix([1, 0, 0, 1, x, y])); return p; }
 
+  // ---- turning round ----
+  // The skeleton is posed side on, and turned here. Its joints get a depth (z, towards you when it is side on) and swing
+  // round with it: the rump by the rear heading, the chest by the front one, and the middle of the body bends in between.
+  // A joint u of the way along the body lands at at(x, y, z, u). cos and sin say how far side on or facing you that part is.
+  const ahead = (heading) => (heading >= 1 ? [1, 0] : [Math.sin(heading * Math.PI / 2), Math.cos(heading * Math.PI / 2)]);
+  function facing({ front, rear, tail }) {
+    const part = (u) => ahead(clamp(lerp(rear, front, u), -1, 1)), ends = { front: ahead(front), rear: ahead(rear) };
+    return {
+      still: front >= 1 && rear >= 1 && tail >= 1, ...ends, part, head: ahead(clamp(front + (front - rear) * 0.6, -1, 1)), tail: (s) => ahead(lerp(rear, tail, s)),
+      // Seen from a little above, so whatever is behind when it faces you stands a little higher.
+      at(x, y, z, [cos, sin]) { return [x * cos - z * sin, y + Math.min(0, x - 9) * 0.1 * sin]; },
+    };
+  }
+
   // ---- the skeleton's limbs ----
   // The joint between a and b for bones of length l1 and l2. Bones give a little, so a limb never snaps straight or folds flat.
   function joint(a, b, l1, l2, side, give) {
@@ -122,29 +136,36 @@ const catArt = (() => {
     return [a[0] + ux * x - uy * h, a[1] + uy * x + ux * h];
   }
   const turned = (x, y, angle) => { const c = Math.cos(angle * RAD), s = Math.sin(angle * RAD); return [x * c - y * s, x * s + y * c]; };
-  function paw(x, y, a, floor) {
-    const [dx, dy] = turned(0.7, -1.75 - LINE, a), rx = 2.75, ry = 1.75, reach = Math.hypot(rx * Math.sin(a * RAD), ry * Math.cos(a * RAD));
-    return { x: x + dx, y: Math.min(y + dy, floor - reach - LINE), a: a * RAD, rx, ry };
+  function paw(view, x, y, z, a, floor, heading) {
+    const [cos, sin] = heading, [dx, dy] = turned(0.7, -1.75 - LINE, a);
+    [x, y] = view.at(x, y, z, heading); a *= cos;
+    const rx = lerp(2.75, 2.2, sin), ry = 1.75, reach = Math.hypot(rx * Math.sin(a * RAD), ry * Math.cos(a * RAD));
+    return { x: x + dx * cos, y: Math.min(y + dy, floor - reach - LINE), a: a * RAD, rx, ry, cos, sin };
   }
   const grounded = (bones, floor) => bones.map(([x, y, r]) => [x, Math.min(y, floor - r - LINE), r]); // nothing sinks into the floor
-  function frontLeg(p, near) {
+  // Legs have width as well: z is how far out each joint is. A sitting cat's knees and hind paws splay further.
+  const leg = (view, joints, z, heading, near) => joints.map(([x, y, r], i) => [...view.at(x, y, near ? z[i] : -z[i], heading), r]);
+  function frontLeg(p, near, view) {
     const [fx, fy, fa] = near ? [p.fnx, p.fny, p.fna] : [p.ffx, p.ffy, p.ffa];
     const shoulder = [p.cx + (near ? -0.5 : 2), p.cy + 1.2], [wx, wy] = turned(-0.4, -3.4, fa), [tx, ty] = turned(0.5, -2.2, fa), wrist = [fx + wx, fy + wy];
-    const elbow = joint(shoulder, wrist, 6, 5.4, 1, p.give), slim = lerp(lerp(1, 0.8, p.tuck), 0.76, near ? p.over : 0);
-    return { bones: grounded([[...shoulder, 3.5 * slim], [...elbow, 2.5 * slim], [...wrist, 1.8], [fx + tx, fy + ty, 1.7]], p.floor), paw: paw(fx, fy, fa, p.floor), knee: elbow, front: true, floor: p.floor };
+    const elbow = joint(shoulder, wrist, 6, 5.4, 1, p.give), slim = lerp(lerp(1, 0.8, p.tuck), 0.76, near ? p.over : 0) * lerp(1, 0.72, view.front[1]);
+    return { bones: grounded(leg(view, [[...shoulder, 3.5 * slim], [...elbow, 2.5 * slim], [...wrist, 1.8], [fx + tx, fy + ty, 1.7]], [3.4, 3.9, 3.3, 3.2], view.front, near), p.floor),
+      paw: paw(view, fx, fy, near ? 3.2 : -3.2, fa, p.floor, view.front), front: true, near, floor: p.floor };
   }
-  function hindLeg(p, near) {
+  function hindLeg(p, near, view) {
     const [fx, fy, fa, k] = near ? [p.hnx, p.hny, p.hna, p.hnk] : [p.hfx, p.hfy, p.hfa, p.hfk];
     const hip = [p.px + (near ? 0 : 2), p.py + 0.6], a = (k + fa * 0.35) * RAD, [bx, by] = turned(-0.8, -2.3, fa), [tx, ty] = turned(1.2, -2.2, fa), heel = [fx + bx, fy + by];
     const hock = [heel[0] + 4.3 * Math.cos(a), Math.min(p.floor - 1.9, heel[1] + 4.3 * Math.sin(a))], knee = joint(hip, hock, 6.6, 6.2, -1, p.give);
-    return { bones: grounded([[...hip, near ? p.thigh : p.thigh - 0.8], [...knee, near ? 3.3 : 2.7], [...hock, 1.75], [...heel, 1.75], [fx + tx, fy + ty, 1.65]], p.floor), paw: paw(fx, fy, fa, p.floor), knee, front: false, floor: p.floor };
+    const splay = clamp((p.hnx - p.px) / 5, 0, 1), z = [3, 3.8 + splay, 3.5 + splay * 2.4, 3.5 + splay * 2.4, 3.5 + splay * 2.4];
+    return { bones: grounded(leg(view, [[...hip, near ? p.thigh : p.thigh - 0.8], [...knee, near ? 3.3 : 2.7], [...hock, 1.75], [...heel, 1.75], [fx + tx, fy + ty, 1.65]], z, view.rear, near), p.floor),
+      paw: paw(view, fx, fy, near ? z[3] : -z[3], fa, p.floor, view.rear), front: false, near, splay, floor: p.floor };
   }
   function legShape(leg, grow = 0) {
     const path = limb(grounded(curve(leg.bones, 12), leg.floor), grow);
     disc(path, leg.paw.x, leg.paw.y, leg.paw.rx + grow, leg.paw.ry + grow, leg.paw.a);
     return path;
   }
-  function tailBones(p, t, room) {
+  function tailBones(p, t, room, view) {
     const n = 12, out = [], step = p.tl / n;
     // The root sits on the rump, behind and above the hips relative to the way the body lies.
     const along = Math.atan2(p.cy - p.py, p.cx - p.px);
@@ -157,11 +178,13 @@ const catArt = (() => {
       out.push([x, y, r]);
       x += Math.cos(angle * RAD) * step; y += Math.sin(angle * RAD) * step;
     }
-    return curve(out, 24).map(([x, y, r]) => [x, Math.min(y, p.floor - r - LINE), r]);
+    const swung = view.still ? out : out.map(([x, y, r], i) => { const [tx, ty] = view.at(x, y, 0, view.tail(i / n)); return [tx, Math.max(ty, room.top + r + LINE + 0.2), r]; });
+    return curve(swung, 24).map(([x, y, r]) => [x, Math.min(y, p.floor - r - LINE), r]);
   }
 
   // The torso as a coordinate system: u runs from rump (0) to chest (1), v from the spine (-1) to the belly (1).
-  function torso(p) {
+  // On the flanks a point also has depth: `flank` 1 is the near side and -1 the far one.
+  function torso(p, view) {
     const kx = 2 * p.mx - (p.px + p.cx) / 2, ky = 2 * p.my - (p.py + p.cy) / 2, breath = p.breath;
     const radius = (u) => p.pr * (1 - u) * (1 - 2 * u) + 4 * (p.mr + breath) * u * (1 - u) + (p.cr + breath * 0.6) * u * (2 * u - 1);
     const spine = (u) => {
@@ -169,20 +192,23 @@ const catArt = (() => {
       const tx = 2 * v * (kx - p.px) + 2 * u * (p.cx - kx), ty = 2 * v * (ky - p.py) + 2 * u * (p.cy - ky), d = Math.hypot(tx, ty) || 1;
       return { x, y, tx: tx / d, ty: ty / d };
     };
-    const at = (u, v) => { const s = spine(u), r = radius(u) * v; return [s.x - s.ty * r, s.y + s.tx * r]; };
-    const bones = Array.from({ length: 13 }, (_, i) => { const s = spine(i / 12); return [s.x, s.y, radius(i / 12)]; });
-    const neck = [[...at(0.96, -0.12), p.cr * 0.84], [p.hx - 1.4, p.hy + 2.6, 4.7]];
+    const at = (u, v, flank = 1) => {
+      const s = spine(u), r = radius(u), x = s.x - s.ty * r * v, y = s.y + s.tx * r * v;
+      return view.still ? [x, y] : view.at(x, y, flank * r * Math.sqrt(Math.max(0, 1 - v * v)), view.part(u));
+    };
+    const bones = Array.from({ length: 13 }, (_, i) => { const s = spine(i / 12); return [...view.at(s.x, s.y, 0, view.part(i / 12)), radius(i / 12)]; });
+    const s = spine(0.96), nape = radius(0.96) * -0.12, neck = [[...view.at(s.x - s.ty * nape, s.y + s.tx * nape, 0, view.front), p.cr * 0.84], [...view.at(p.hx - 1.4, p.hy + 2.6, 0, view.head), 4.7]];
     return { at, spine, radius, bones, neck };
   }
 
   // ---- coat patterns ----
   // Short strokes of fur lying back along the body; the same hairs in the same places in every pose.
   const HAIRS = Array.from({ length: 46 }, (_, i) => ({ u: 0.04 + 0.92 * hash(i), v: -0.82 + 1.6 * hash(i + 100), l: 0.05 + 0.05 * hash(i + 200), light: hash(i + 300) < 0.5 }));
-  function furStrokes(ctx, body, tone) {
+  function furStrokes(ctx, body, tone, flank) {
     for (const light of [true, false]) {
       const path = new Path2D();
       for (const h of HAIRS) if (h.light === light) {
-        path.moveTo(...body.at(h.u, h.v)); path.quadraticCurveTo(...body.at(h.u - h.l * 0.5, h.v + 0.02), ...body.at(h.u - h.l, h.v + 0.1));
+        path.moveTo(...body.at(h.u, h.v, flank)); path.quadraticCurveTo(...body.at(h.u - h.l * 0.5, h.v + 0.02, flank), ...body.at(h.u - h.l, h.v + 0.1, flank));
       }
       stroke(ctx, path, light ? alpha(tone.light, 0.55) : alpha(tone.deep, 0.3), 0.32);
     }
@@ -192,17 +218,17 @@ const catArt = (() => {
     disc(path, x, y, r, r * 0.82, seed);
     for (let i = 0; i < 4; i++) { const a = seed * 3 + i * 1.7; disc(path, x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.5, r * (0.45 + 0.25 * hash(seed + i))); }
   }
-  function bodyMarkings(ctx, body, c) {
+  function bodyMarkings(ctx, body, c, flank) {
     if (c.patch) {
       const orange = new Path2D(), black = new Path2D();
-      blotch(orange, ...body.at(0.2, -0.5), 4.6, 1.1); blotch(black, ...body.at(0.66, -0.62), 3.9, 2.4); blotch(black, ...body.at(-0.1, 0.3), 2.6, 4.1);
+      blotch(orange, ...body.at(0.2, -0.5, flank), 4.6, 1.1); blotch(black, ...body.at(0.66, -0.62, flank), 3.9, 2.4); blotch(black, ...body.at(-0.1, 0.3, flank), 2.6, 4.1);
       fill(ctx, orange, c.patch); fill(ctx, black, c.body.mark);
       return;
     }
     const stripes = new Path2D();
     [0.02, 0.18, 0.34, 0.5, 0.66, 0.82].forEach((u, i) => {
       const reach = [0.5, 0.1, 0.36, 0, 0.3, -0.12][i];
-      limb(taper([0, 0.25, 0.5, 0.75, 1].map((k) => body.at(u - 0.055 * Math.sin(k * 2.4), lerp(-1.12, reach, k))), 0.86), 0, stripes);
+      limb(taper([0, 0.25, 0.5, 0.75, 1].map((k) => body.at(u - 0.055 * Math.sin(k * 2.4), lerp(-1.12, reach, k), flank)), 0.86), 0, stripes);
     });
     fill(ctx, stripes, alpha(c.body.mark, c.body.bands));
     const back = new Path2D(); // the dark line along a tabby's spine
@@ -211,37 +237,38 @@ const catArt = (() => {
   }
 
   // ---- parts of the cat ----
-  function drawLeg(ctx, p, leg, c, near, bodyShape) {
-    const tone = c.body, sock = c.points || c.body, path = legShape(leg), [hip, knee, ankle] = leg.bones, foot = leg.paw;
-    const top = near ? tone.fur : mixed(tone.fur, tone.shade, 0.75), low = c.points ? (near ? sock.fur : sock.shade) : top;
+  // `far` is how much a leg is in the shade on the far side, from 0 to 1. bodyShape is what a leg in front of the body grows out of.
+  function drawLeg(ctx, leg, c, far, bodyShape) {
+    const tone = c.body, sock = c.points || c.body, path = legShape(leg), [hip, knee, ankle] = leg.bones, foot = leg.paw, { cos, sin } = foot;
+    const top = mixed(tone.fur, tone.shade, 0.75 * far), low = c.points ? mixed(sock.fur, sock.shade, far) : top;
     // Colours change along the leg, whichever way it points: at 0 is the hip or shoulder, and long is the paw.
     const long = Math.max(1, Math.hypot(foot.x - hip[0], foot.y - hip[1])), ax = (foot.x - hip[0]) / long, ay = (foot.y - hip[1]) / long;
     const along = (from, to, stops) => gradient(ctx, hip[0] + ax * from, hip[1] + ay * from, hip[0] + ax * to, hip[1] + ay * to, stops);
-    if (near && bodyShape) {
+    if (bodyShape) {
       // Where the leg lies over the body it shows as a soft crease that fades out towards the hip.
       inside(ctx, bodyShape, () => {
         const from = hip[2] * -0.3, to = Math.max(from + 2, (knee[0] - hip[0]) * ax + (knee[1] - hip[1]) * ay + 1.5);
-        fill(ctx, moved(path, 0.5, 0.1), along(from, to, [[0, alpha(tone.crease, 0)], [1, alpha(tone.crease, 0.75)]]));
+        fill(ctx, moved(path, 0.5 * cos, 0.1), along(from, to, [[0, alpha(tone.crease, 0)], [1, alpha(tone.crease, 0.75)]]));
       });
     }
     // A near leg grows out of the body: its fur fades in over the hip or shoulder, so the coat underneath shows through.
-    const blend = near && bodyShape, from = leg.front ? -0.5 : -3, to = Math.max(from + 4, long), at = Math.min(0.5, (leg.front ? 3 : 4.5) / (to - from));
+    const blend = !!bodyShape, from = leg.front ? -0.5 : -3, to = Math.max(from + 4, long), at = Math.min(0.5, (leg.front ? 3 : 4.5) / (to - from));
     const coat = along(from, to, [[0, blend ? alpha(top, 0) : top], [at, top], [0.55, top], [0.8, low]]);
     fill(ctx, path, coat);
     inside(ctx, path, () => {
       // Shade down the back of the leg, fading in below the hip.
-      fill(ctx, path, along(-2, 6, [[0, alpha(tone.shade, 0)], [1, c.points ? sock.shade : near ? tone.shade : tone.deep]]));
-      fill(ctx, moved(path, 1.05, -0.3), coat);
+      fill(ctx, path, along(-2, 6, [[0, alpha(tone.shade, 0)], [1, c.points ? sock.shade : mixed(tone.shade, tone.deep, far)]]));
+      fill(ctx, moved(path, 1.05 * cos, -0.3 - 0.4 * sin), coat);
       if (!c.patch && !c.points) { // bars across the leg, curving round it
         const bars = new Path2D(), bar = (a, b, k, width, reach) => {
           const x = lerp(a[0], b[0], k), y = lerp(a[1], b[1], k), r = lerp(a[2], b[2], k), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / d, uy = (b[1] - a[1]) / d;
           limb(taper([1.1, 0.6, 0.1, -reach].map((v) => [x - uy * r * v + ux * r * 0.34 * (1 - v * v), y + ux * r * v + uy * r * 0.34 * (1 - v * v)]), width), 0, bars);
         };
         if (leg.front) { bar(hip, knee, 0.75, 0.5, 0); bar(knee, ankle, 0.1, 0.5, 0.2); } else { bar(hip, knee, 0.1, 0.85, 0); bar(hip, knee, 0.5, 0.8, 0.2); bar(hip, knee, 0.95, 0.65, 0.1); }
-        fill(ctx, bars, alpha(tone.mark, tone.bands * (near ? 0.9 : 0.6)));
-      } else if (c.patch && near && !leg.front) { const spot = new Path2D(); blotch(spot, hip[0] - 1, hip[1] - 1, 3.4, 5.2); fill(ctx, spot, c.patch); }
+        fill(ctx, bars, alpha(tone.mark, tone.bands * lerp(0.9, 0.6, far)));
+      } else if (c.patch && leg.near && !leg.front && cos > 0.2) { const spot = new Path2D(); blotch(spot, hip[0] - 1, hip[1] - 1, 3.4, 5.2); fill(ctx, spot, c.patch); }
       // A white sock with a ragged top.
-      const white = near ? sock.belly : mixed(sock.belly, sock.shade, 0.25), start = leg.front ? knee.map((v, i) => lerp(v, ankle[i], 0.62)) : ankle.map((v, i) => lerp(v, leg.bones[3][i], 0.3));
+      const white = mixed(sock.belly, sock.shade, 0.25 * far), start = leg.front ? knee.map((v, i) => lerp(v, ankle[i], 0.62)) : ankle.map((v, i) => lerp(v, leg.bones[3][i], 0.3));
       const next = leg.bones[3], d = Math.hypot(next[0] - start[0], next[1] - start[1]) || 1, ux = (next[0] - start[0]) / d, uy = (next[1] - start[1]) / d, sockShape = new Path2D();
       limb([[...start.slice(0, 2), 2], [next[0], next[1], 2.4]], 0, sockShape); disc(sockShape, foot.x, foot.y, foot.rx + 0.4, foot.ry + 0.4, foot.a);
       for (const v of [-1.5, -0.3, 0.9]) polygon(sockShape, [[start[0] - uy * (v - 0.75) , start[1] + ux * (v - 0.75)], [start[0] - uy * (v + 0.4) - ux * 3.1, start[1] + ux * (v + 0.4) - uy * 3.1], [start[0] - uy * (v + 0.95), start[1] + ux * (v + 0.95)]]);
@@ -249,7 +276,7 @@ const catArt = (() => {
       ctx.save(); ctx.translate(foot.x, foot.y); ctx.rotate(foot.a);
       ctx.fillStyle = gradient(ctx, 0, -0.2, 0, foot.ry, [[0, alpha(sock.bellyShade, 0)], [1, alpha(sock.bellyShade, 0.9)]]); ctx.fillRect(-4, -2, 8, 4);
       const toes = new Path2D();
-      for (const x of [0.55, 1.6]) { toes.moveTo(x, 0.2); toes.quadraticCurveTo(x + 0.22, 0.9, x + 0.05, 1.7); }
+      for (const x of [0.55 * cos - 0.6 * sin, 1.6 * cos + 0.6 * sin]) { toes.moveTo(x, 0.2); toes.quadraticCurveTo(x + 0.22, 0.9, x + 0.05, 1.7); }
       stroke(ctx, toes, alpha(sock.crease, 0.75), 0.3);
       ctx.restore();
     });
@@ -277,7 +304,23 @@ const catArt = (() => {
     });
   }
 
-  function drawBody(ctx, p, body, shape, c) {
+  // Turned towards you, the round of the chest comes in front of the rest of the body, with its bib in the middle.
+  function drawChest(ctx, p, body, c, view, [, y0, , y1]) {
+    const tone = c.body, [cos, sin] = view.front, [x, y, r] = body.bones.at(-1), bx = x + r * 0.95 * cos, w = r * (0.2 + 0.42 * sin), h = r * 1.05;
+    ctx.save(); ctx.globalAlpha *= ease(clamp((sin - 0.15) / 0.6, 0, 1));
+    const front = new Path2D(); disc(front, x + r * 0.25 * cos, y, r * 1.02);
+    fill(ctx, front, gradient(ctx, 0, y0, 0, y1, [[0, tone.fur], [0.5, tone.fur], [1, tone.shade]]));
+    const bib = new Path2D(), points = [];
+    for (let i = 0; i < 22; i++) { // ragged all the way round, the tufts pointing down
+      const a = i / 22 * TAU, k = i % 2 ? 1 : 0.84; points.push([bx + Math.cos(a) * w * k, y + 0.8 + Math.sin(a) * h * k + (i % 2 ? 0.5 : 0)]);
+    }
+    polygon(bib, points); fill(ctx, bib, tone.belly);
+    const tufts = new Path2D();
+    for (const [u, v] of [[-0.45, 0.1], [0.4, 0], [-0.1, 0.45], [0.3, 0.6], [-0.4, 0.7]]) { const tx = bx + u * w, ty = y + 0.8 + v * h * 0.8; tufts.moveTo(tx - 0.7, ty - 0.5); tufts.quadraticCurveTo(tx - 0.1, ty + 0.1, tx, ty + 0.6); tufts.quadraticCurveTo(tx + 0.1, ty + 0.1, tx + 0.7, ty - 0.5); }
+    stroke(ctx, tufts, alpha(tone.bellyShade, 0.8), 0.32);
+    ctx.restore();
+  }
+  function drawBody(ctx, p, body, shape, c, view) {
     const tone = c.body, under = mixed(tone.shade, tone.deep, 0.3), top = Math.min(p.py - p.pr, p.cy - p.cr, p.my - p.mr), bottom = Math.max(p.py + p.pr, p.cy + p.cr, p.my + p.mr);
     fill(ctx, shape, gradient(ctx, 0, top, 0, bottom, [[0, mixed(tone.fur, tone.light, 0.65)], [0.34, tone.fur], [0.68, tone.fur], [1, tone.shade]]));
     inside(ctx, shape, () => {
@@ -292,8 +335,12 @@ const catArt = (() => {
       const shine = new Path2D(); // light along the back
       for (let i = 0; i <= 10; i++) { const [x, y] = body.at(0.02 + i * 0.09, -0.74); if (i) shine.lineTo(x, y); else shine.moveTo(x, y); }
       stroke(ctx, shine, alpha(tone.light, 0.5), 1.3);
-      bodyMarkings(ctx, body, c);
-      furStrokes(ctx, body, tone);
+      // The far flank only comes into sight as the cat faces you.
+      const [, sin] = view.front, round = clamp(sin * 4 - 3, 0, 1);
+      for (const [flank, seen] of [[-1, round], [1, 1]]) if (seen > 0) {
+        ctx.save(); ctx.globalAlpha *= seen; bodyMarkings(ctx, body, c, flank); furStrokes(ctx, body, tone, flank); ctx.restore();
+      }
+      if (sin > 0.15) drawChest(ctx, p, body, c, view, [0, lerp(top, bottom, 0.3), 0, bottom]);
       ctx.fillStyle = gradient(ctx, 0, lerp(top, bottom, 0.62), 0, bottom, [[0, alpha(tone.deep, 0)], [1, alpha(tone.deep, 0.42)]]); ctx.fillRect(-30, -52, 60, 53);
       ctx.fillStyle = glow(ctx, p.hx, p.hy + 4.4, 9.4, [[0, alpha(under, 0.75)], [0.62, alpha(under, 0.5)], [1, alpha(under, 0)]]); // the head's shadow
       ctx.fillRect(p.hx - 10, p.hy - 6, 20, 21);
@@ -301,7 +348,7 @@ const catArt = (() => {
   }
 
   // The head is a ball that turns (yaw) and nods (pitch): features are points on it, so they slide round as it moves.
-  function drawHead(ctx, p, c, t, room, facing) {
+  function drawHead(ctx, p, c, t, room) {
     const tone = c.points || c.body, base = c.body, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), sp = Math.sin(p.pitch), cp = Math.cos(p.pitch);
     const at = (x, y, z) => { const zz = z * cy - x * sy; return [x * cy + z * sy, y * cp + zz * sp]; };
     const skin = (x, y) => at(x, y, 8.4 * Math.sqrt(Math.max(0.02, 1 - (x / 9.4) ** 2 - (y / 8.2) ** 2))); // a point on the front of the skull
@@ -318,7 +365,7 @@ const catArt = (() => {
         path.quadraticCurveTo(lerp(o[0], e[0], 0.5) + side * 0.95, lerp(o[1], e[1], 0.5) - 0.3, ...o); path.closePath();
         return path;
       };
-      const outer = ear(1), inner = ear(0.66), furColour = c.patch ? (side < 0 ? c.patch : c.body.mark) : tone.fur;
+      const outer = ear(1), inner = ear(0.66), furColour = c.patch ? (side * p.hand < 0 ? c.patch : c.body.mark) : tone.fur;
       ctx.lineJoin = 'round'; stroke(ctx, outer, base.line, LINE * 2);
       fill(ctx, outer, gradient(ctx, 0, tip[1], 0, -4, [[0, c.patch ? furColour : mixed(furColour, tone.mark, 0.35)], [0.5, furColour], [1, furColour]]));
       if (back < 0.75) {
@@ -351,7 +398,7 @@ const catArt = (() => {
       } else fill(ctx, lit, gradient(ctx, 0, -8, 0, 8, [[0, mixed(tone.fur, tone.light, 0.7)], [0.36, tone.fur], [1, tone.fur]]));
       if (c.patch) {
         const orange = new Path2D(), black = new Path2D();
-        blotch(orange, ...skin(-5, -4), 3.9, 1.3); blotch(black, ...skin(5.4, -4.2), 3.6, 2.2);
+        blotch(orange, ...skin(-5 * p.hand, -4), 3.9, 1.3); blotch(black, ...skin(5.4 * p.hand, -4.2), 3.6, 2.2); // on the same sides whichever way it faces
         fill(ctx, orange, c.patch); fill(ctx, black, base.mark);
       }
       // The pale muzzle runs up between the eyes; the pads under the nose are its two puffs.
@@ -378,11 +425,11 @@ const catArt = (() => {
 
     // Whiskers spring from the muzzle pads. Their tips stay in the cat's box, wherever the head is.
     const whiskers = new Path2D(), sway = wave(t * 0.4) * 0.35, spread = 1 + p.brow * 0.12;
-    const cosT = Math.cos(p.tilt * RAD), sinT = Math.sin(p.tilt * RAD), squash = Math.max(0.01, facing);
+    const cosT = Math.cos(p.tilt * RAD), sinT = Math.sin(p.tilt * RAD);
     for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
       const [x, y] = at(side * 3.1, 3.3 + i * 0.75, 7), [tx, ty] = at(side * (12.6 - i * 0.7) * spread, 1.4 + i * 2.3 + sway, 4.2);
-      const gx = p.hx * squash + tx * cosT - ty * sinT, gy = p.hy + tx * sinT + ty * cosT;
-      const k = Math.min(1, ...[[gx, room.left + 0.4, room.right - 0.4, p.hx * squash], [gy, room.top + 0.4, room.bottom - 0.4, p.hy]].map(([v, a, b, o]) => (v < a ? (a - o) / (v - o) : v > b ? (b - o) / (v - o) : 1)));
+      const gx = p.hx + tx * cosT - ty * sinT, gy = p.hy + tx * sinT + ty * cosT;
+      const k = Math.min(1, ...[[gx, room.left + 0.4, room.right - 0.4, p.hx], [gy, room.top + 0.4, room.bottom - 0.4, p.hy]].map(([v, a, b, o]) => (v < a ? (a - o) / (v - o) : v > b ? (b - o) / (v - o) : 1)));
       whiskers.moveTo(x, y); whiskers.quadraticCurveTo(lerp(x, tx * k, 0.55), lerp(y, ty * k, 0.55) - 0.55, tx * k, ty * k);
     }
     ctx.lineCap = 'round'; stroke(ctx, whiskers, alpha(tone.whisker, 0.9), 0.27);
@@ -408,8 +455,8 @@ const catArt = (() => {
     const pupil = new Path2D(); disc(pupil, gx, gy, lerp(0.42, 1.58, p.pupil) * lerp(width, 1, 0.15), lerp(1.55, 1.72, p.pupil));
     fill(ctx, pupil, c.pupil);
     ctx.fillStyle = gradient(ctx, 0, -h, 0, -h * 0.1, [[0, alpha(c.pupil, 0.5)], [1, alpha(c.pupil, 0)]]); ctx.fillRect(-4, -4, 8, 4.5); // the lid's shadow
-    const glint = new Path2D(); disc(glint, -0.62 * width + gx * 0.4, -0.86, 0.66 * lerp(width, 1, 0.3), 0.7); fill(ctx, glint, c.glint);
-    const spark = new Path2D(); disc(spark, 0.72 * width + gx * 0.4, 0.85, 0.3); fill(ctx, spark, alpha(c.glint, 0.8));
+    const glint = new Path2D(); disc(glint, -0.62 * width * p.lit + gx * 0.4, -0.86, 0.66 * lerp(width, 1, 0.3), 0.7); fill(ctx, glint, c.glint);
+    const spark = new Path2D(); disc(spark, 0.72 * width * p.lit + gx * 0.4, 0.85, 0.3); fill(ctx, spark, alpha(c.glint, 0.8));
     const down = lerp(-h * 1.15, h * 0.75, Math.max(p.lid, 0)); // the lid comes down as the eye closes
     if (p.lid > 0.02) {
       const lid = new Path2D(); const frown = -side * p.brow * 0.9;
@@ -454,42 +501,45 @@ const catArt = (() => {
   // ---- the whole cat ----
   // `extras` are the soft shadow and the Zs, which aren't part of the cat you can click on.
   function render(ctx, cat, c, scale, { extras = true, clip = true } = {}) {
-    const still = reducedMotion.matches, { key, room, facing, pose: p } = catMotion.current(cat, scale, still), t = still ? 0 : cat.t || 0;
-    // Turning round narrows the body for a moment, while the head swings through facing you.
-    const side = facing < 0 ? -1 : 1, turn = Math.max(0.42, Math.abs(facing));
+    const still = reducedMotion.matches, now = catMotion.current(cat, scale, still), { key, room, side, pose } = now, t = still ? 0 : cat.t || 0;
+    const view = facing(now), [cos, sin] = view.front, rearSin = view.rear[1];
+    const [hx, hy] = view.at(pose.hx, pose.hy, 0, view.head), p = { ...pose, hx, hy, yaw: now.yaw, gazeX: now.gaze, tilt: pose.tilt * cos, hand: side, lit: cos };
     ctx.save();
     ctx.translate(Math.round(cat.x), Math.round(cat.y)); ctx.scale(scale * side, scale);
     if (clip) { ctx.beginPath(); ctx.rect(room.left, room.top, room.right - room.left, room.bottom - room.top); ctx.clip(); }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
-    const legs = { hf: hindLeg(p, false), ff: frontLeg(p, false), hn: hindLeg(p, true), fn: frontLeg(p, true) }, body = torso(p), tail = tailBones(p, t, room);
+    const legs = { hf: hindLeg(pose, false, view), ff: frontLeg(pose, false, view), hn: hindLeg(pose, true, view), fn: frontLeg(pose, true, view) }, body = torso(pose, view), tail = tailBones(pose, t, room, view);
     if (extras && key !== 'air' && key !== 'climb' && p.floor < 6) {
-      ctx.save(); ctx.scale(turn, 1); ctx.globalAlpha *= 1 - Math.max(0, p.floor) / 6; // no shadow while it hangs from a ledge
-      for (const [x, r] of key === 'loaf' || key === 'sleep' || key === 'knead' ? [[-1, 17]] : [[p.px, 9], [p.cx + 1, 8]]) {
+      ctx.save(); ctx.globalAlpha *= 1 - Math.max(0, p.floor) / 6; // no shadow while it hangs from a ledge
+      for (const [x, r] of key === 'loaf' || key === 'sleep' || key === 'knead' ? [[-cos, lerp(17, 10, sin)]] : [[p.px * view.rear[0], 9], [(p.cx + 1) * cos, 8]]) {
         ctx.save(); ctx.translate(x, -0.75); ctx.scale(1, 0.085); ctx.fillStyle = glow(ctx, 0, 0, r, [[0, 'rgba(20,14,30,0.4)'], [0.6, 'rgba(20,14,30,0.26)'], [1, 'rgba(20,14,30,0)']]); ctx.fillRect(-r, -r, r * 2, r * 2); ctx.restore();
       }
       ctx.restore();
     }
-    ctx.save(); ctx.scale(turn, 1);
-    for (const leg of [legs.hf, legs.ff]) { fill(ctx, legShape(leg, LINE), c.body.line); drawLeg(ctx, p, leg, c, false); }
-    if (p.wrap <= 0.5) drawTail(ctx, p, tail, c);
-    const raised = p.over > 0.5, shape = limb(body.neck, 0, limb(body.bones)), outline = limb(body.neck, LINE, limb(body.bones, LINE));
-    outline.addPath(legShape(legs.hn, LINE));
-    if (!raised) outline.addPath(legShape(legs.fn, LINE));
+    // Side on, the far legs are behind the body and in the shade, and the near ones in front of it. Facing you, both front
+    // legs are in front and both hind legs behind (but a sitting cat's hind paws stick out in front).
+    const raised = p.over > 0.5, turnedHind = rearSin > 0.6, dusk = 0.55 * rearSin ** 2;
+    const shades = { hf: Math.max(view.rear[0], dusk, 0), hn: Math.min(1, dusk), ff: Math.max(cos, 0), fn: 0 };
+    const front = ['hn', 'fn'].filter((k) => k !== 'fn' || !raised), behind = ['hf', 'ff'];
+    if (turnedHind) { if (legs.hf.splay > 0.5) { behind.shift(); front.unshift('hf'); } else { front.shift(); behind.unshift('hn'); } }
+    if (sin > 0.5) { behind.pop(); front.push('ff'); }
+    if (p.wrap <= 0.5 && turnedHind) drawTail(ctx, p, tail, c);
+    for (const k of behind) { fill(ctx, legShape(legs[k], LINE), c.body.line); drawLeg(ctx, legs[k], c, shades[k]); }
+    if (p.wrap <= 0.5 && !turnedHind) drawTail(ctx, p, tail, c);
+    const shape = limb(body.neck, 0, limb(body.bones)), outline = limb(body.neck, LINE, limb(body.bones, LINE));
+    for (const k of front) outline.addPath(legShape(legs[k], LINE));
     fill(ctx, outline, c.body.line);
-    drawBody(ctx, p, body, shape, c);
-    drawLeg(ctx, p, legs.hn, c, true, shape);
-    if (!raised) drawLeg(ctx, p, legs.fn, c, true, shape);
+    if (!view.still) for (const k of front) fill(ctx, legShape(legs[k]), mixed(c.body.fur, c.body.shade, 0.3)); // shoulders and hips that stick out past the body
+    drawBody(ctx, p, body, shape, c, view);
+    for (const k of front) drawLeg(ctx, legs[k], c, shades[k], shape);
     if (p.wrap > 0.5) drawTail(ctx, p, tail, c);
-    ctx.restore();
 
-    ctx.save(); ctx.translate(p.hx * turn - p.hx, 0); drawHead(ctx, { ...p, yaw: p.yaw * Math.abs(facing) }, c, t, room, turn); ctx.restore();
+    drawHead(ctx, p, c, t, room);
     if (raised) { // a paw in front of the face
-      ctx.save(); ctx.scale(turn, 1);
       const [shoulder, elbow] = legs.fn.bones;
       fill(ctx, legShape(legs.fn, LINE), gradient(ctx, ...shoulder.slice(0, 2), ...elbow.slice(0, 2), [[0, alpha(c.body.line, 0)], [0.45, alpha(c.body.line, 0)], [0.9, c.body.line]]));
-      drawLeg(ctx, p, legs.fn, c, true, null);
-      ctx.restore();
+      drawLeg(ctx, legs.fn, c, 0);
     }
     if (extras && key === 'sleep') drawZs(ctx, t, side, c);
     ctx.restore();

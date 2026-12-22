@@ -124,7 +124,7 @@ const catMotion = (() => {
     if (cat.air || Math.abs(cat.vy) > 1) return 'air';
     if (['sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready'].includes(cat.state)) return cat.state;
     if (Math.abs(cat.vx) > 1) return 'go';
-    if (cat.state === 'settle') return (cat.stateTime || 0) > 1.2 ? 'knead' : 'settle';
+    if (cat.state === 'settle') return (cat.stateTime || 0) > 1.9 ? 'knead' : 'settle';
     if (cat.state === 'lick' || cat.state === 'bat') return cat.state;
     return 'sit';
   }
@@ -278,6 +278,23 @@ const catMotion = (() => {
     return { from, fromRoom: { left: left + dx, right: right + dx, top: top + dy, bottom: bottom + dy } };
   }
 
+  // ---- turning round ----
+  // A cat turns on the spot, by way of facing you: the head goes first, then the chest, the rump and last the tail. Each
+  // has its own heading, from 1 (right) through 0 (straight at you) to -1 (left), eased along by a spring that never overshoots.
+  const HEADINGS = { front: 14, rear: 10.5, tail: 7.5 }, LOOKING = 17;
+  function eased([x, v], to, rate, dt) {
+    const off = x - to, push = (v + rate * off) * dt, fade = Math.exp(-rate * dt), next = to + (off + push) * fade, speed = (v - rate * push) * fade;
+    return Math.abs(next - to) < 0.004 && Math.abs(speed) < 0.1 ? [to, 0] : [next, speed];
+  }
+  // A pose is drawn facing right or mirrored, so once the chest has swung past the middle the near legs are the far ones.
+  function swapped(prev) {
+    const pose = { ...prev.pose }, { left, right, top, bottom } = prev.room;
+    for (const [a, b] of [['fn', 'ff'], ['hn', 'hf']]) for (const k of ['x', 'y', 'a']) { pose[a + k] = prev.pose[b + k]; pose[b + k] = prev.pose[a + k]; }
+    [pose.hnk, pose.hfk] = [prev.pose.hfk, prev.pose.hnk];
+    return { ...prev, pose, room: { left: -right, right: -left, top, bottom } };
+  }
+  const settled = (dir) => ({ front: [dir, 0], rear: [dir, 0], tail: [dir, 0], twist: [0, 0], side: dir });
+
   const TIMED = new Set(['lick', 'stretch', 'settle', 'knead']);
   // Moves the skeleton on by dt. The result is a new object each time, so a copy of a cat keeps the pose it was copied in.
   function animate(cat, dt, scale, still) {
@@ -285,37 +302,56 @@ const catMotion = (() => {
     const prev = cat.rig, key = poseKey(cat), look = lookTarget(cat, scale);
     const speed = Math.abs(key === 'climb' ? cat.vy : cat.vx) / scale, wanted = gaitFor(speed);
     const near = (rate) => 1 - Math.exp(-dt * rate);
-    const rig = prev ? { ...prev } : { phase: 0, gait: wanted, facing: cat.dir, look, impact: 0, mix: 1, from: null, fall: 0 };
+    const rig = prev ? { ...prev } : { phase: 0, gait: wanted, ...settled(cat.dir), look, impact: 0, mix: 1, from: null, fall: 0 };
     if (prev) {
       rig.gait = prev.key === 'go' ? lerp(prev.gait, wanted, near(7)) : wanted;
-      rig.look = { x: lerp(prev.look.x, look.x, near(9)), y: lerp(prev.look.y, look.y, near(9)), on: lerp(prev.look.on, look.on, near(6)) };
+      const about = cat.dir !== prev.dir, from = about ? -prev.look.x : prev.look.x; // what it looks at stays where it was
+      rig.look = { x: lerp(from, look.x, near(9)), y: lerp(prev.look.y, look.y, near(9)), on: lerp(prev.look.on, look.on, near(6)) };
       rig.impact = prev.impact * Math.exp(-dt * 9);
       if (prev.key === 'air' && key !== 'air') rig.impact = clamp(prev.fall / 170, 0, 1);
-      if (key === 'climb') rig.facing = cat.dir;
-      else rig.facing = clamp(prev.facing + Math.sign(cat.dir - prev.facing) * Math.min(dt * 11, Math.abs(cat.dir - prev.facing)), -1, 1);
+      let last = prev;
+      if (key === 'climb') Object.assign(rig, settled(cat.dir));
+      else {
+        for (const part in HEADINGS) { const [at, v] = eased(prev[part], cat.dir, HEADINGS[part], dt); rig[part] = [clamp(at, -1, 1), v]; }
+        rig.twist = eased(prev.twist, 0, LOOKING, dt);
+        rig.side = rig.front[0] > 0 ? 1 : rig.front[0] < 0 ? -1 : prev.side;
+        rig.phase += Math.abs(rig.front[0] - prev.front[0]) * 0.3; // its feet shuffle round under it
+        if (rig.side !== prev.side) { last = swapped(prev); rig.phase += 0.5; }
+      }
       // Even in the same pose, a swipe can be interrupted (often by the next one), a fall can turn into a jump, and the
       // moves that run on the behaviour's own clock can start again.
       const cut = (prev.swat > 0 && (cat.swat > prev.swat || (!cat.swat && prev.swat > dt * 1.5))) ||
         (key === 'air' && Math.abs(cat.vy - prev.vy) / scale > 100) || (TIMED.has(key) && cat.stateTime < prev.since);
-      if (key !== prev.key || cut) { Object.assign(rig, carried(prev, cat, scale, key)); rig.mix = 0; rig.over = key === prev.key ? 0.12 : BLEND[key] || 0.28; }
+      if (key !== prev.key || cut || last !== prev) {
+        Object.assign(rig, carried(last, cat, scale, key));
+        rig.over = key !== prev.key ? BLEND[key] || 0.28 : cut ? 0.12 : Math.max(0.12, prev.over * (1 - prev.mix) || 0); rig.mix = 0;
+      }
+      if (about && rig.from) rig.from = { ...rig.from, gazeX: -rig.from.gazeX };
       rig.mix = Math.min(1, rig.mix + dt / (rig.over || 0.28));
     }
     rig.phase += speed * dt / (key === 'climb' ? 20 : key === 'stalk' ? 15 : gaitAt(rig.gait).stride);
     rig.fall = key === 'air' ? Math.max(0, cat.vy / scale) : 0;
-    Object.assign(rig, { key, x: cat.x, y: cat.y, swat: cat.swat || 0, vy: cat.vy, since: cat.stateTime });
+    Object.assign(rig, { key, dir: cat.dir, x: cat.x, y: cat.y, swat: cat.swat || 0, vy: cat.vy, since: cat.stateTime });
     const next = target(cat, scale, rig, false), room = key === 'climb' ? WALL : ROOM, part = ease(rig.mix);
     const blending = rig.mix < 1 && rig.from;
     // The room blends along with the joints, so a body on its way from one place to the other is never cut off by either.
     rig.room = blending ? mix(rig.fromRoom, room, part) : room;
     rig.pose = fit(blending ? mix({ ...next, ...rig.from }, next, part) : next, rig.room);
+    // The face carries on from where it was pointing, and swings round to where the new pose has it.
+    if (prev && prev.dir !== cat.dir && key !== 'climb') rig.twist = [prev.pose.yaw * prev.dir + prev.twist[0] - rig.pose.yaw * cat.dir, prev.twist[1]];
     cat.rig = rig;
   }
 
   // What to draw: the animated skeleton if there is one for what the cat is doing now, or else the pose it is heading for.
+  // `side` says whether it is mirrored; the headings, yaw and gaze are as seen in that mirror, so a heading of 1 is side on.
   function current(cat, scale, still) {
     const key = poseKey(cat), room = key === 'climb' ? WALL : ROOM;
-    if (!still && cat.rig && cat.rig.key === key) return { key, room: cat.rig.room, facing: cat.rig.facing, pose: cat.rig.pose };
-    return { key, room, facing: cat.dir, pose: fit(target(cat, scale, null, still), room) };
+    if (!still && cat.rig && cat.rig.key === key) {
+      const { room, pose, side, front, rear, tail, twist, dir } = cat.rig;
+      return { key, room, pose, side, front: front[0] * side, rear: rear[0] * side, tail: tail[0] * side, yaw: (pose.yaw * dir + twist[0]) * side, gaze: pose.gazeX * dir * side };
+    }
+    const pose = fit(target(cat, scale, null, still), room);
+    return { key, room, pose, side: cat.dir, front: 1, rear: 1, tail: 1, yaw: pose.yaw, gaze: pose.gazeX };
   }
   return { animate, current, clamp, lerp, ease, wave, fract, hash, bump, TAU, ROOM, WALL };
 })();

@@ -207,7 +207,7 @@ function pounce(y) {
 // Turns round a few times and kneads before lying down; already asleep, it just sleeps on.
 function nap(dur) {
   if (cat.state === 'sleep') return setState('sleep', dur);
-  setState('settle', 2.6);
+  setState('settle', 3.3);
   cat.napFor = dur; cat.turns = 0;
 }
 function placeCat(point) {
@@ -515,7 +515,7 @@ function update(dt) {
     case 'bat': cat.vx = 0; batStep(); break;
     case 'settle': { // round and round, then kneading the spot before lying down
       cat.vx = 0;
-      const turns = Math.min(3, Math.floor(cat.stateTime / 0.35));
+      const turns = Math.min(3, Math.floor(cat.stateTime / 0.5));
       if (turns !== cat.turns) { cat.turns = turns; cat.dir *= -1; }
       if (cat.stateTime >= cat.dur) setState('sleep', cat.napFor);
       break;
@@ -563,7 +563,8 @@ function lookAround(dt) {
 function physics(dt, w) {
   const prevY = cat.y;
   if (!cat.air) { // picks up speed over the first few steps, and again after turning round
-    const u = catArt.scale / 3, limit = (cat.vx * cat.pace > 0 ? Math.max(Math.abs(cat.pace), 40 * u) : 40 * u) + 900 * u * dt;
+    const u = catArt.scale / 3, turning = cat.rig && cat.rig.front[0] * cat.vx < 0; // it turns first, and only then sets off
+    const limit = turning ? 40 * u : (cat.vx * cat.pace > 0 ? Math.max(Math.abs(cat.pace), 40 * u) : 40 * u) + 900 * u * dt;
     cat.vx = Math.max(-limit, Math.min(limit, cat.vx));
   }
   cat.pace = cat.vx;
@@ -668,7 +669,7 @@ function updateHover() {
 
 // A resting cat only breathes and blinks, so it needs far fewer frames than a running one; that saves power all day.
 function frameTime() {
-  const playing = toys.some((t) => t.kind !== 'cup' || t.falling) || splats.length || cat.vx || cat.vy || cat.swat || cat.rig?.mix < 1;
+  const playing = toys.some((t) => t.kind !== 'cup' || t.falling) || splats.length || cat.vx || cat.vy || cat.swat || cat.rig?.mix < 1 || cat.rig?.tail[0] !== cat.rig?.dir;
   return playing ? 0 : cat.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug'].includes(cat.state) ? 1 / 30 : 0;
 }
 let last = performance.now(), undrawn = Infinity;

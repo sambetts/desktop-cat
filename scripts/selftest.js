@@ -104,7 +104,7 @@ function checkSprites(scale = 3) {
     ['Grooming', { state: 'lick' }], ['Sleeping', { state: 'sleep' }], ['Smug', { state: 'smug' }],
     ['Swatting', { swat: 0.4 }], ['Eating', { state: 'eat' }], ['Climbing', climb],
     ['Stalking', { state: 'stalk', vx: 10 * s }], ['Wiggling', { state: 'ready', t: 0.1 }], ['Loafing', { state: 'loaf' }],
-    ['Kneading', { state: 'settle', stateTime: 1.5 }], ['Yawning', { state: 'stretch', stateTime: 1 }],
+    ['Kneading', { state: 'settle', stateTime: 2.2 }], ['Yawning', { state: 'stretch', stateTime: 1 }],
     ['Slow blink', { blink: 0.7 }], ['Chattering', { watch: true, t: 0.125, look: { x: 0, y: -400 } }],
     ['Watching', { look: { x: -200, y: -300 } }], ['Trotting', { state: 'walk', vx: 75 * s }], ['Galloping', { state: 'zoom', vx: 170 * s }],
     ['Landing', { state: 'jump', air: true, vy: 200 * s }], ['Turning round', { state: 'settle', stateTime: 0.2 }],
@@ -184,7 +184,7 @@ function checkMotion() {
     }
     // Any behaviour can follow any other, mid-blend, facing either way.
     const states = [{ state: 'walk', vx: 66 }, { state: 'sit' }, { state: 'zoom', vx: 500 }, { state: 'lick' }, { state: 'loaf' }, { state: 'jump', air: true, vy: -500 }, { state: 'sleep' }, { state: 'stretch' },
-      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 1.3 }, { state: 'smug' }, { state: 'sit', swat: 0.4 },
+      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 },
       { state: 'bat', paw: { x: 20 * s, y: -10 * s } }, { state: 'sit', look: { x: -900, y: -500 } }];
     let seed = 11, blended = 0;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -193,18 +193,18 @@ function checkMotion() {
       const next = states[Math.floor(random() * states.length)], hold = 3 + Math.floor(random() * 30);
       pose({ ...next, vx: (next.vx || 0) * s / 3, vy: (next.vy || 0) * s / 3, t: cat.t, dir: random() < 0.5 ? -1 : 1, rig: cat.rig });
       for (let i = 0; i < hold; i++) {
-        const last = cat.rig.pose;
+        const { pose: last, side } = cat.rig, otherLeg = { fn: 'ff', ff: 'fn', hn: 'hf', hf: 'hn' };
         cat.t += step; cat.stateTime += step; cat.swat = Math.max(0, cat.swat - step);
         catArt.animate(cat, step);
         for (const [k, v] of Object.entries(cat.rig.pose)) if (!Number.isFinite(v)) throw new Error(`${cat.state}: ${k} is ${v}`);
         for (const j of joints) {
-          const moved = Math.hypot(cat.rig.pose[`${j}x`] - last[`${j}x`], cat.rig.pose[`${j}y`] - last[`${j}y`]);
+          const was = cat.rig.side === side ? j : otherLeg[j] || j; // half way round, the near legs become the far ones
+          const moved = Math.hypot(cat.rig.pose[`${j}x`] - last[`${was}x`], cat.rig.pose[`${j}y`] - last[`${was}y`]);
           if (moved > 6.5) throw new Error(`Changing to ${cat.state}: joint ${j} jumped ${moved.toFixed(1)} units in one frame`);
         }
-        if (Math.abs(cat.rig.facing) > 1) throw new Error('Turning round must not overshoot');
+        for (const part of ['front', 'rear', 'tail']) if (Math.abs(cat.rig[part][0]) > 1) throw new Error('Turning round must not overshoot');
         blended++;
       }
-      if (hold > 12 && cat.rig.facing !== cat.dir) throw new Error('The cat must finish turning round');
     }
     return { planted, blended };
   } finally { Object.assign(cat, saved.cat); env = saved.env; settings = saved.settings; toys = saved.toys; }
@@ -691,7 +691,7 @@ function checkClimbing(projection) {
     let turns = 0, facing = cat.dir;
     const settle = run('Settling down', 10, () => cat.state === 'sleep', () => {
       if (cat.dir !== facing) { turns++; facing = cat.dir; }
-      if (cat.state === 'settle' && cat.stateTime > 1.6 && !seen('Kneading')) snap('Kneading');
+      if (cat.state === 'settle' && cat.stateTime > 2.3 && !seen('Kneading')) snap('Kneading');
     });
     if (!settle.has('settle') || turns < 3) throw new Error('A cat must turn round and knead before lying down');
     run('Waking up', 10, () => cat.state === 'stretch' && cat.stateTime > 0.8);
@@ -955,6 +955,65 @@ async function checkCatMenu(overlay) {
   }
 }
 
+// Turning round is a real turn, by way of facing you: the head and chest lead and the rump and tail follow. All the way
+// round the cat stays in one piece and in its box, and the moment its mirror image takes over must not show.
+function checkTurning() {
+  const s = catArt.scale, step = 1 / 60, image = document.createElement('canvas'), W = image.width = 76 * s, H = image.height = 60 * s;
+  const context = image.getContext('2d', { willReadFrequently: true });
+  const shot = (cat) => { context.clearRect(0, 0, W, H); catArt.draw(context, cat, { extras: false, clip: false }); return context.getImageData(0, 0, W, H).data; };
+  const states = { Walking: { state: 'walk', vx: 20 }, Trotting: { state: 'walk', vx: 70 }, Galloping: { state: 'zoom', vx: 170 }, Sitting: {}, Watching: { look: { x: -300, y: -100 } },
+    Stalking: { state: 'stalk', vx: 12 }, Loafing: { state: 'loaf' }, Eating: { state: 'eat' }, Settling: { state: 'settle' }, Falling: { state: 'jump', air: true, vx: 60, vy: 40 },
+    Wiggling: { state: 'ready' }, Batting: { state: 'bat', paw: { x: 18 * s, y: -20 * s } }, Grooming: { state: 'lick' } };
+  const columns = 10, atlas = document.createElement('canvas'), sheet = atlas.getContext('2d');
+  atlas.width = columns * W; atlas.height = Object.keys(states).length * H;
+  let frames = 0;
+  for (const [row, [label, extra]] of Object.entries(states).entries()) for (const dir of [1, -1]) {
+    const cat = { x: 38 * s, y: 52 * s, t: 1, state: 'sit', vx: 0, vy: 0, dir, stateTime: 0, air: false, swat: 0, ...extra };
+    cat.vx *= s * dir; cat.vy *= s;
+    if (cat.paw) cat.paw = { ...cat.paw, x: cat.paw.x * dir };
+    const tick = () => { cat.t += step; cat.stateTime += step; catArt.animate(cat, step); };
+    for (let i = 0; i < 40; i++) tick();
+    let last = shot(cat), side = cat.rig.side, middle = -1;
+    cat.dir = -dir; cat.vx *= -1; cat.stateTime = 0;
+    if (cat.paw) cat.paw = { ...cat.paw, x: -cat.paw.x };
+    const box = catArt.box(cat), changes = [];
+    for (let i = 0; i < 90; i++) {
+      tick(); frames++;
+      if (cat.rig.side !== side) {
+        if (middle >= 0) throw new Error(`${label}: a turn must go straight round`);
+        if (cat.rig.rear[0] * dir <= 0 || cat.rig.tail[0] * dir <= cat.rig.rear[0] * dir) throw new Error(`${label}: the chest must lead the turn, then the rump, then the tail`);
+        middle = i; side = cat.rig.side;
+      }
+      if (i > 45) continue;
+      const data = shot(cat), seen = new Uint8Array(W * H), pending = [];
+      let changed = 0, drawn = 0, joined = 0;
+      for (let p = 0; p < W * H; p++) {
+        const a = data[p * 4 + 3], x = p % W, y = Math.floor(p / W);
+        if (a) { drawn++; pending[0] = p; }
+        if (a > 100 && (x < box.left || x >= box.right || y < box.top || y >= box.bottom)) throw new Error(`${label}: turning round, pixel (${x}, ${y}) is outside the box used to keep the cat on screen`);
+        if (Math.abs(a - last[p * 4 + 3]) > 90 || (a > 90 && Math.abs(data[p * 4] - last[p * 4]) + Math.abs(data[p * 4 + 1] - last[p * 4 + 1]) > 120)) changed++;
+      }
+      while (pending.length) {
+        const p = pending.pop();
+        if (seen[p] || !data[p * 4 + 3]) continue;
+        seen[p] = 1; joined++;
+        for (const by of [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1]) if (!seen[p + by]) pending.push(p + by);
+      }
+      if (joined !== drawn) throw new Error(`${label}: limbs must stay connected to the cat as it turns round`);
+      changes.push(changed); last = data;
+      if (dir > 0 && i % 3 === 0 && i / 3 < columns) {
+        const x = i / 3 * W, y = row * H;
+        sheet.fillStyle = (row + i / 3) % 2 ? '#202735' : '#f5eee1'; sheet.fillRect(x, y, W, H); catArt.draw(sheet, { ...cat, x: cat.x + x, y: cat.y + y });
+        if (!i) { sheet.fillStyle = '#7a6f66'; sheet.font = '13px sans-serif'; sheet.fillText(label, x + 8, y + 16); }
+      }
+    }
+    if (middle < 3) throw new Error(`${label}: the cat must take a moment to turn round`);
+    if (changes[middle] > 1.4 * Math.max(changes[middle - 1], changes[middle + 1])) throw new Error(`${label}: the cat flips over half way round (${changes.slice(middle - 2, middle + 3)} pixels changed)`);
+    if (['front', 'rear', 'tail'].some((part) => cat.rig[part][0] !== cat.dir)) throw new Error(`${label}: the cat must finish turning round`);
+  }
+  return { frames, png: atlas.toDataURL('image/png').split(',')[1] };
+}
+
 app.whenReady().then(async () => {
   let stage = 'overlay startup';
   const timeout = setTimeout(() => { console.error(`Smoke test timed out during ${stage}`); app.exit(1); }, 120000);
@@ -1004,6 +1063,8 @@ app.whenReady().then(async () => {
     const gallery = await overlay.webContents.executeJavaScript(atScale(3, checkCoats));
     const meals = await overlay.webContents.executeJavaScript(atScale(3, checkMeals));
     assert.equal(meals.error, undefined, meals.error);
+    const turning = await overlay.webContents.executeJavaScript(atScale(3, checkTurning));
+    assert.equal(turning.error, undefined, turning.error);
     let motion;
     for (const size of [1, 3, 6]) {
       motion = await overlay.webContents.executeJavaScript(atScale(size, checkMotion));
@@ -1110,6 +1171,7 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(output, 'cat-sprites.png'), Buffer.from(sprites.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-gallery.png'), Buffer.from(gallery.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-meals.png'), Buffer.from(meals.png, 'base64'));
+    fs.writeFileSync(path.join(output, 'cat-turning.png'), Buffer.from(turning.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-climbing.png'), Buffer.from(climbs[0].png, 'base64'));
     if (climbs[2]) fs.writeFileSync(path.join(output, 'cat-climbing-desktop.png'), Buffer.from(climbs[2].png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-shot.png'), (await overlay.webContents.capturePage()).toPNG());
@@ -1156,7 +1218,7 @@ app.whenReady().then(async () => {
     console.log(`PASS: ${crossing.frames} fully visible side-screen crossing/perching frames (and ${bigCrossing.frames} at 6x)`);
     if (physicalCrossing) console.log(`PASS: ${physicalCrossing.frames} measured mixed-DPI crossing/perching frames, ${physicalCrossing.checkedPixels} physical pixels checked`);
     console.log(`PASS: climbing and leaping between stacked screens and up windows, chattering, stalking, pouncing, patting a ball along, batting at a wiggled cursor, meals, naps, zoomies and slow blinks, ${climbs.map((c) => `${c.frames} frames/${c.checkedPixels} pixels`).join(', ')}`);
-    console.log(`PASS: ${sprites.poses} animated poses at 1x/3x/6x, ${motion.planted} planted-paw and ${motion.blended} blended frames, ${meals.meals} meals, ${gallery.coats} distinct coats, cat files, gallery, builder, import/export, tray, mirroring, reduced motion, desktop edges, display geometry, silent behaviours, toy IPC`);
+    console.log(`PASS: ${sprites.poses} animated poses at 1x/3x/6x, ${motion.planted} planted-paw and ${motion.blended} blended and ${turning.frames} turning frames, ${meals.meals} meals, ${gallery.coats} distinct coats, cat files, gallery, builder, import/export, tray, mirroring, reduced motion, desktop edges, display geometry, silent behaviours, toy IPC`);
     console.log('state', JSON.stringify(state));
     console.log('captures', output);
     clearTimeout(timeout);
