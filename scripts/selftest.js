@@ -114,7 +114,7 @@ function checkSprites(scale = 3) {
     ['Watching', { look: { x: -200, y: -300 } }], ['Trotting', { state: 'walk', vx: 75 * s }], ['Galloping', { state: 'zoom', vx: 170 * s }],
     ['Landing', { state: 'jump', air: true, vy: 200 * s }], ['Turning round', { state: 'settle', stateTime: 0.2 }],
     ['Stroked', { state: 'petted' }], ['Had enough', { state: 'petted', huff: 1, low: true }], ['Belly rub', { state: 'belly' }], ['Bunny kicks', { state: 'belly', kick: 1 }],
-    ['Sniffing', { state: 'sniff' }], ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
+    ['Sniffing', { state: 'sniff' }], ['On its nose', { state: 'nosed', dur: 60, stateTime: 1 }], ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
     ['Batting', { state: 'bat', paw: { x: 20 * s, y: -10 * s } }], ['Paw raised', { state: 'bat', paw: { x: 18 * s, y: -26 * s } }],
   ];
   const atlas = document.createElement('canvas');
@@ -191,7 +191,7 @@ function checkMotion() {
     }
     // Any behaviour can follow any other, mid-blend, facing either way.
     const states = [{ state: 'walk', vx: 66 }, { state: 'sit' }, { state: 'zoom', vx: 500 }, { state: 'lick' }, { state: 'loaf' }, { state: 'jump', air: true, vy: -500 }, { state: 'sleep' }, { state: 'stretch' },
-      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' }, { state: 'sniff' }, { state: 'box', inBox: { x: 1500, y: 900 } },
+      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' }, { state: 'nosed', dur: 1.2 }, { state: 'sniff' }, { state: 'box', inBox: { x: 1500, y: 900 } },
       { state: 'bat', paw: { x: 20 * s, y: -10 * s } }, { state: 'sit', look: { x: -900, y: -500 } }];
     let seed = 11, blended = 0;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -946,7 +946,7 @@ async function checkCatMenu(overlay) {
     await waitFor('the cat menu', () => menus.length === 1);
     const labels = menus[0].items.map((item) => item.label);
     assert.equal(labels[0], 'Cat', 'The cat menu needn\'t offer to bring the cat');
-    for (const label of ['Size', 'Interest level', 'Toss a yarn ball', 'Laser pointer (20s)', 'Fill food bowl', 'Settings…', 'Quit']) {
+    for (const label of ['Size', 'Interest level', 'Toss a yarn ball', 'Laser pointer (20s)', 'Put out or clear away the box', 'Let out a butterfly', 'Fill food bowl', 'Settings…', 'Quit']) {
       assert.ok(labels.includes(label), `The cat menu must include ${label}`);
     }
     rightClick(spot.corner);
@@ -1038,7 +1038,7 @@ function checkTurning() {
 }
 
 // What there is to do with the cat (see selftest-activities.js), and the cat sizes to check each at.
-const ACTIVITIES = { touch: [3, 6], purr: [3], box: [3, 6] };
+const ACTIVITIES = { touch: [3, 6], purr: [3], box: [3, 6], butterfly: [3, 6] };
 async function checkActivities(overlay, stage) {
   await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const passed = [];

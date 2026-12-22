@@ -285,10 +285,34 @@ const props = (() => {
     }
     ctx.restore();
   }
+  // A butterfly, wings beating as it flies and opening and closing slowly when it rests. x and y are its middle.
+  const WINGS = [['#f58a2c', '#ffc35c', '#3a2430'], ['#3f7fe0', '#8fd0ff', '#1c2a55'], ['#f2cf3b', '#fff3a6', '#6a4a22'], ['#d95f9e', '#ffc0dc', '#5a2148']];
+  const upper = path((p) => { p.moveTo(0.3, -0.6); p.bezierCurveTo(1.2, -4.4, 4.6, -6, 5.4, -4.6); p.bezierCurveTo(6, -3.2, 4.2, 0.2, 0.4, 0.5); p.closePath(); });
+  const lower = path((p) => { p.moveTo(0.3, 0.3); p.bezierCurveTo(2.6, 0.2, 4.4, 1.5, 3.9, 3.1); p.bezierCurveTo(3.3, 4.8, 1.2, 4, 0.3, 1.4); p.closePath(); });
+  function butterfly(ctx, b, scale) {
+    const [main, pale, dark] = WINGS[b.look], still = reducedMotion.matches, resting = b.rest > 0, beat = b.age * (b.scare ? 15 : 9);
+    const open = still ? 0.8 : resting ? 0.58 + 0.38 * Math.sin(b.age * 2.4) : 0.6 + 0.4 * Math.cos(beat * TAU * 0.8), lift = resting || still ? 0 : -Math.cos(beat * TAU * 0.8) * 0.7;
+    ctx.save(); ctx.translate(b.x, b.y + lift * scale); ctx.scale(scale * 0.86, scale * 0.86); ctx.rotate(resting ? 0.28 : clamp(b.vx / scale / 90, -0.5, 0.5));
+    ctx.globalAlpha = Math.min(1, b.age * 2, (b.leaving ?? 1.6) / 1.2); ctx.lineCap = ctx.lineJoin = 'round';
+    for (const side of [-1, 1]) {
+      ctx.save(); ctx.scale(side * Math.max(0.14, open), 1);
+      for (const wing of [lower, upper]) {
+        stroke(ctx, wing, dark, 1.1); fill(ctx, wing, wing === upper ? blend(ctx, 0, -5, 3, 1, main, pale) : blend(ctx, 0, 0, 3, 4, pale, main));
+        ctx.save(); ctx.clip(wing); stroke(ctx, wing, dark, 1.5);
+        stroke(ctx, path((p) => { for (const [x, y] of wing === upper ? [[4.4, -4.4], [5, -2.4], [3.6, -0.4]] : [[3.6, 2], [2.4, 3.8]]) { p.moveTo(0.3, wing === upper ? -0.2 : 0.8); p.lineTo(x, y); } }), dark, 0.28);
+        for (const [x, y, r] of wing === upper ? [[4.8, -4.1, 0.34], [5, -2.9, 0.28]] : [[3.3, 2.7, 0.3]]) fill(ctx, oval(x, y, r, r), '#fffaf0');
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    for (const side of [-1, 1]) { stroke(ctx, path((p) => { p.moveTo(0, -1.9); p.quadraticCurveTo(side * 0.5, -3.4, side * 1.5, -4); }), dark, 0.26); fill(ctx, oval(side * 1.5, -4, 0.24, 0.24), dark); }
+    fill(ctx, oval(0, 0.4, 0.55, 2.4), dark); fill(ctx, oval(0, -1.9, 0.62, 0.62), dark); fill(ctx, oval(-0.18, -0.4, 0.14, 0.9), 'rgba(255,255,255,0.35)');
+    ctx.restore();
+  }
   function laser(ctx, x, y, t) {
     const pulse = reducedMotion.matches ? 1 : 1 + Math.sin(t * 9) * 0.08, r = 17 * pulse;
     ctx.fillStyle = glow(ctx, x, y, r, [[0, 'rgba(255,255,255,1)'], [0.14, 'rgba(255,190,190,1)'], [0.3, 'rgba(255,24,40,0.95)'], [0.5, 'rgba(255,0,30,0.4)'], [1, 'rgba(255,0,30,0)']]);
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  return { MENU, BOWL, BOX, box, meal, crumbs, yarn, cup, smash, laser };
+  return { MENU, BOWL, BOX, WINGS, box, butterfly, meal, crumbs, yarn, cup, smash, laser };
 })();

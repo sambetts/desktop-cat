@@ -260,6 +260,68 @@ function checkBox(k) {
   return { frames: k.frames, checked: k.checked, png: k.sheet() };
 }
 
+// The butterfly: never off the screens, on its way between them or at rest, and never quite where the cat lands.
+function checkButterfly(k) {
+  const { s, u, middle, home, floors } = k, it = () => toyOf('butterfly'), within = (areas, b, m, dy = m) => covered({ left: b.x - m, right: b.x + m, top: b.y - m, bottom: b.y + dy }, areas);
+  const works = floors.map(workArea), whole = floors.map(screenArea), m = 5.4 * 0.86 * s, been = new Set(), perches = new Set(), rolls = Math.random;
+  let flown = 0, visits = 0, noses = 0;
+  const window = { x: home.x0 + 500 * u, y: home.y - 420 * u, width: 700 * u, height: 420 * u };
+  const watch = (b) => {
+    if (!within(whole, b, m, 0.55 * 6 * s)) k.fail(`The butterfly must stay on the screens (${b.x}, ${b.y})`);
+    if (b.rest > 0) { if (!within(works, b, m, 0.55 * 6 * s)) k.fail(`The butterfly must rest in a work area (${b.x}, ${b.y})`); if (b.goal.perch) perches.add(b.goal.perch); }
+    been.add(surfaceAt(b.x, b.y).id); flown++;
+  };
+  // Many visits, starting on every screen, with a window to land on, and the window going away halfway through.
+  k.pose(middle, home.y, 'sleep', { dur: Infinity });
+  for (const f of floors) for (let i = 0; i < 6; i++) {
+    env.active = i % 2 ? null : window; env.cursor = { x: (f.x0 + f.x1) / 2, y: f.y - 50 }; toys = []; releaseButterfly(); visits++;
+    if (surfaceAt(it().x, it().y) !== f) k.fail('The butterfly must appear on the screen with the cursor');
+    releaseButterfly(); if (toys.length !== 1) k.fail('One butterfly at a time');
+    let t = 0;
+    for (; it() && t < 200; t += k.step) { if (t > 60) env.active = null; watch(it()); if (i === 5 && t > 3 && t < 3.02) { it().x += 9000; settleToys(); } updateToys(k.step); } // and its screen being unplugged
+    if (it()) k.fail('The butterfly must leave in the end');
+  }
+  env.active = null; env.cursor = { x: -1, y: -1 };
+  if (been.size !== floors.length) k.fail(`The butterfly must get to every screen it can, not just ${[...been]}`);
+  if (!perches.has('floor') || !perches.has('window')) k.fail(`The butterfly must land on floors and windows, not just ${[...perches]}`);
+  // The cat is after it, and leaps, on every screen.
+  const did = new Set(); let leaps = 0, caught = 0;
+  settings.interest = 4;
+  for (const f of floors) {
+    k.pose((f.x0 + f.x1) / 2, f.y, 'sit', { dur: 0.2 }); toys = [{ kind: 'butterfly', x: cat.x + 120 * u, y: f.y - 90 * u, vx: 0, vy: 0, look: f.id % 4, life: 22, age: 0, rest: 0, scare: 0, goal: null }];
+    let before = '';
+    k.run('Chasing the butterfly', 45, () => !it(), () => {
+      if (it()) watch(it());
+      did.add(cat.state); if (cat.state === 'jump' && before !== 'jump' && cat.after) leaps++;
+      before = cat.state;
+      if (cat.state === 'creep' && cat.stateTime > 0.3) k.snap('Creeping up on it');
+      if (cat.state === 'jump' && cat.after && cat.swat > 0.15) k.snap('So close!');
+      if (cat.state === 'nosed') noses++;
+    });
+  }
+  for (const state of ['flutter', 'creep', 'ready', 'jump']) if (!did.has(state)) k.fail(`The cat must ${state} after the butterfly, not just ${[...did].join('/')}`);
+  if (leaps < 4) k.fail(`The cat must keep leaping at the butterfly, not ${leaps} times`);
+  // It lands on the nose of a cat that sits still, which stares at it and sneezes. Both ways round, the nose is where it is drawn.
+  settings.interest = 3;
+  for (const dir of [1, -1]) {
+    k.pose(middle, home.y, 'sit', { dir, dur: 60 }); toys = [{ kind: 'butterfly', x: middle + dir * 150 * u, y: home.y - 200 * u, vx: 0, vy: 0, look: 1, life: 60, age: 1, rest: 0, scare: 0, goal: null }];
+    update(k.step); Object.assign(it(), { goal: { ...catArt.nose(cat), nose: cat } });
+    k.run('On its nose', 15, () => cat.state === 'nosed' && cat.stateTime > 1.2); k.snap('Keep still...');
+    const n = catArt.nose(cat); if (Math.hypot(it().x - n.x, it().y - n.y) > 1 || !catArt.hit(cat, n.x, n.y)) k.fail('The butterfly must sit on the nose');
+    k.run('Sneeze', 8, () => cat.state === 'nosed' && cat.stateTime > cat.dur - 0.42); k.snap('ATCHOO!');
+    k.run('Bless you', 3, () => cat.state === 'lick');
+  }
+  // Visits of its own accord: only by day, to someone who is there, with a cat who'd care.
+  toys = []; Math.random = () => 0;
+  for (const [change, set] of [[{ idle: 100 }, {}], [{}, { interest: 1 }], [{ hour: 23 }, { nightSleep: true }]]) {
+    const was = [env, settings]; env = { ...env, ...change }; settings = { ...settings, ...set }; visitors(1); [env, settings] = was;
+    if (it()) k.fail(`No butterfly may turn up with ${JSON.stringify({ ...change, ...set })}`);
+  }
+  visitors(1); if (!it()) k.fail('A butterfly must turn up by itself now and then');
+  Math.random = rolls;
+  return { frames: k.frames, checked: k.checked, flown, visits, leaps, png: k.sheet() };
+}
+
 // The purr is silent unless it is turned on, only plays for a contented cat, and stops when the fuss does.
 function checkPurr(k) {
   const audio = window.AudioContext, made = [];
@@ -291,7 +353,7 @@ function checkPurr(k) {
   } finally { purr.off(); window.AudioContext = audio; }
 }
 
-const checks = { box: checkBox, touch: checkTouch, purr: checkPurr };
+const checks = { butterfly: checkButterfly, box: checkBox, touch: checkTouch, purr: checkPurr };
 // The code that runs one of the checks in the page, with the cat at the given size.
 const code = (name, scale, projection) => `(() => {
   const previous = catArt.scale;

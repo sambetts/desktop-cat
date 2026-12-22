@@ -14,12 +14,12 @@ const catMotion = (() => {
 
   // p, m, c: pelvis, middle of the back and chest, each x, y and radius. h: head. fn/ff/hn/hf: front/hind paws, near and
   // far, each x, y and a (paw angle); hnk/hfk: hock angles. t0–t3: tail angles from root to tip, tl its length, tw its sway.
-  // roll: how far the body has rolled over, belly towards you and then up.
+  // roll: how far the body has rolled over, belly towards you and then up. cross: how cross-eyed it is.
   const stand = {
     px: -9.2, py: -14.3, pr: 5.9, mx: -1.6, my: -14, mr: 5.5, cx: 6, cy: -14.7, cr: 6, hx: 13, hy: -24.4, tilt: 0,
     fnx: 6.4, fny: 0, fna: 0, ffx: 8.8, ffy: 0, ffa: 0, hnx: -11, hny: 0, hna: 0, hnk: -112, hfx: -8.4, hfy: 0, hfa: 0, hfk: -112,
     t0: -158, t1: -122, t2: -92, t3: -35, tl: 21, tw: 5, thigh: 5, yaw: 0.52, pitch: 0, lid: 0, pupil: 0.3, mouth: 0, tongue: 0,
-    ear: 0, earL: 0, earR: 0, breath: 0, over: 0, wrap: 0, tuck: 0, smile: 0, brow: 0, give: 1.32, roll: 0,
+    ear: 0, earL: 0, earR: 0, breath: 0, over: 0, wrap: 0, tuck: 0, smile: 0, brow: 0, give: 1.32, roll: 0, cross: 0,
   };
   const pose = (base, changes) => ({ ...base, ...changes });
   const sit = pose(stand, {
@@ -148,12 +148,14 @@ const catMotion = (() => {
     if (cat.inBox && (cat.state === 'box' || cat.state === 'petted')) return 'box';
     if (['sniff', 'sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready', 'belly'].includes(cat.state)) return cat.state;
     if (cat.state === 'petted') return cat.low ? 'cosy' : 'petted';
+    if (cat.state === 'creep') return 'stalk';
+    if (cat.state === 'nosed') return 'nosed';
     if (Math.abs(cat.vx) > 1) return 'go';
     if (cat.state === 'settle') return (cat.stateTime || 0) > 1.9 ? 'knead' : 'settle';
     if (cat.state === 'lick' || cat.state === 'bat') return cat.state;
     return 'sit';
   }
-  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf, sniff, box };
+  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf, sniff, box, nosed: sit };
   const BLEND = { sniff: 0.3, box: 0.3, held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
 
   // The pose for this moment. `still` (reduced motion) stops the clock and the footwork.
@@ -188,7 +190,13 @@ const catMotion = (() => {
     else if (key === 'loaf' || key === 'cosy' || key === 'sit' || key === 'lick' || key === 'eat') p.t3 += bump(fract(t / 5.3), 0.1, 0.42) * wave(t * 1.2) * 48;
     else if (key === 'go') { p.t2 += wave(phase - 0.15) * 9; p.t3 += wave(phase - 0.3) * 20; }
 
-    if (key === 'box') {
+    if (key === 'nosed') {
+      // Something on the end of its nose: stares at it, breathes in... and sneezes.
+      const left = (cat.dur || 4) - since, inhale = ease(clamp((1 - left) / 0.45, 0, 1)) * (left > 0.5 ? 1 : 0), out = left <= 0.5 ? 1 - ease(clamp((0.5 - left) / 0.42, 0, 1)) : 0;
+      p.cross = left > 0.55 ? 1 : 0; p.pupil = 0.75; p.yaw = 0.12; p.earL += 0.1; p.earR += 0.1;
+      p.hy -= inhale * 1.2; p.hx -= inhale * 0.8; p.pitch -= inhale * 0.35; p.ear += inhale * 0.3 + out * 0.7; p.lid = Math.max(inhale * 0.75, out > 0.1 ? 1 : 0); p.mouth = inhale * 0.35 + out * 0.6;
+      p.hy += out * 5.5; p.hx += out * 2.6; p.pitch += out * 0.45; p.cy += out * 1.4; p.t2 += out * 30; p.t3 += out * 40;
+    } else if (key === 'box') {
       const low = cat.duck || 0, asleep = cat.mood === 'doze', fuss = cat.state === 'petted';
       if (asleep) p = { ...p, ...doze, breath: p.breath * 2 }; else if (low > 0.001) { const { breath } = p; p = { ...mix(p, duck, low), breath }; }
       if (low > 0.5) p.t3 += flick(2.4, 40);

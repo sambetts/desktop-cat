@@ -44,7 +44,7 @@ const cats = [newCat()];
 let cat = cats[0]; // the cat being thought about: everything a cat does is written as if it were the only one
 function as(one, act) { const before = cat; cat = one; try { return act(); } finally { cat = before; } }
 const behaviours = {}; // what a cat does in each state, by state, for the states that aren't in update() below
-let toys = []; // yarn, bowl, cup, laser, box
+let toys = []; // yarn, bowl, cup, laser, box, butterfly
 const surfaceAt = (x, y = cat.y) => {
   const spanning = env.floors.filter((f) => x >= f.x0 && x < f.x1);
   const containing = spanning.find((f) => y > (f.top ?? 0) && y <= f.y);
@@ -193,7 +193,7 @@ function travel(goal, stop, dt) {
 }
 
 function setState(s, dur) {
-  if (s !== cat.state) { cat.route = null; cat.pounce = null; cat.leap = null; cat.dribble = false; if (s !== 'box') cat.mood = null; cat.daring = Math.random() < climbChance(); }
+  if (s !== cat.state) { cat.route = null; cat.pounce = null; cat.leap = null; cat.after = null; cat.dribble = false; if (s !== 'box') cat.mood = null; cat.daring = Math.random() < climbChance(); }
   cat.state = s; cat.stateTime = 0; cat.dur = dur ?? rand(2, 5); cat.bat = null; cat.paw = null;
 }
 function jump(vy, vx = 0, then = null) { cat.vy = vy; cat.vx = vx; cat.air = true; cat.onWindow = false; setState('jump', 3); cat.landThen = then; }
@@ -235,6 +235,7 @@ window.catApi.onToy((kind) => {
     toys.push({ kind, x, y: (under.length ? Math.min(...under.map((f) => f.top ?? 0)) : 0) + 100, vx: rand(-200, 200), vy: 0 });
   } else if (kind === 'laser') toys.push({ kind, life: 20 });
   else if (kind === 'box') toggleBox();
+  else if (kind === 'butterfly') releaseButterfly();
   else if (kind === 'food') toys.push(serve({ kind, meal: props.MENU[meals++ % props.MENU.length], food: 5, bite: 0, age: 0 }));
 });
 
@@ -340,6 +341,7 @@ function decide() {
   if (cat.state === 'eat') return setState('lick', rand(3, 6)); // a wash after every meal
   const toy = lvl > 0 && chaseTarget();
   if (toy) { setState('chase', rand(4, 8)); return; }
+  if (temptedByButterfly()) return setState('flutter', rand(5, 9));
   if (temptedByBox(!awake || isNight())) return setState('toBox', 12);
   if (isNight() && lvl < 4) return nap(rand(30, 60));
   if (!awake && lvl < 4) {
@@ -403,6 +405,7 @@ function moveToward(tx, stop) {
 function update(dt) {
   for (const one of cats) as(one, () => live(dt));
   updateToys(dt);
+  visitors(dt);
   purr.hum(settings.purr ? Math.max(...cats.map(contentment)) : 0, dt);
 }
 function live(dt) {
@@ -464,7 +467,8 @@ function live(dt) {
     case 'ready': // the wiggle, then the leap
       cat.vx = 0;
       if (cat.stateTime < cat.dur) break;
-      if (cat.leap) jump(-cat.leap.vy, cat.leap.vx || 0);
+      if (cat.leap?.at) leapAt(cat.leap.at);
+      else if (cat.leap) jump(-cat.leap.vy, cat.leap.vx || 0);
       else if (toyOf('yarn')) pounce(toyOf('yarn'));
       else setState('sit', 2);
       break;
@@ -522,6 +526,7 @@ function live(dt) {
     }
     case 'jump': { // swats a ball it leapt for, mid-air
       const y = toyOf('yarn');
+      snatch();
       if (y && cat.landThen === 'chase' && !cat.swat && reachesYarn(y, 1.5)) {
         swatYarn(y);
         if (cat.pounce) cat.pounce.hit = true;
@@ -552,20 +557,22 @@ function live(dt) {
   lookAround(dt);
 
   cat.swat = Math.max(0, cat.swat - dt);
-  if (cat.stateTime > cat.dur && !['jump', 'climb', 'ready', 'settle'].includes(cat.state)) { cat.vx = 0; decide(); }
+  if (cat.stateTime > cat.dur && !['jump', 'climb', 'ready', 'settle'].includes(cat.state)) { cat.vx = 0; if (cat.state === 'nosed') setState('lick', rand(2, 4)); else decide(); }
   catArt.animate(cat, dt);
 }
 
 // Eyes on whatever has the cat's attention, and a slow blink for a cursor resting quietly nearby.
 function lookAround(dt) {
-  const u = catArt.scale / 3, hunting = ['chase', 'stalk', 'ready'].includes(cat.state) || (cat.state === 'jump' && cat.landThen === 'chase');
+  const u = catArt.scale / 3, hunting = ['chase', 'stalk', 'ready'].includes(cat.state) || (cat.state === 'jump' && cat.landThen === 'chase'), fly = flying();
   const yarn = toyOf('yarn'), cursor = env.cursor.x >= 0 ? env.cursor : null;
   const near = cursor && Math.hypot(cursor.x - cat.x, cursor.y - (cat.y - 20 * u)) < 300 * u;
   let target = null;
   if (cat.state === 'bat' && cat.bat) target = batTarget();
+  else if (fly && (['flutter', 'creep', 'nosed'].includes(cat.state) || cat.leap?.at || cat.after)) target = fly;
   else if (hunting) target = yarn && !toyOf('laser') ? { x: yarn.x, y: yarn.y - 12 } : cursor;
   else if (cat.state === 'toBowl' || cat.state === 'eat') target = toyOf('food');
   else if (cat.state === 'toCup') target = toyOf('cup');
+  else if (fly && Math.hypot(fly.x - cat.x, fly.y - cat.y) < 600 * u) target = fly; // nothing else is as interesting
   else if (cat.state === 'investigate' || (cursorSpeed > 2 && cursor && Math.hypot(cursor.x - cat.x, cursor.y - cat.y) < 800 * u)) target = cursor;
   if (target) { cat.look = { x: target.x - cat.x, y: target.y - cat.y }; cat.lookFor = 1.5; }
   else if ((cat.lookFor = (cat.lookFor || 0) - dt) <= 0) cat.look = null;
@@ -623,6 +630,7 @@ function updateToys(dt) {
       }
     }
     if (t.kind === 'box') boxStep(t, dt);
+    if (t.kind === 'butterfly') butterflyStep(t, dt);
     if (t.kind === 'food') t.age += dt;
     if (t.kind === 'laser' || t.kind === 'bowl') { t.life -= dt; if (t.life <= 0) t.dead = true; }
   }
@@ -685,6 +693,7 @@ function scene(ctx, dt) {
     if (c.inBox) inBox(ctx, c); else catArt.draw(ctx, c);
     if (dinner) props.meal(ctx, dinner, catArt.scale, c.t, { front: true });
   }
+  for (const t of toys) if (t.kind === 'butterfly') props.butterfly(ctx, t, catArt.scale);
   if (toyOf('laser') && env.cursor.x >= 0) props.laser(ctx, env.cursor.x, env.cursor.y, cat.t);
 }
 

@@ -458,7 +458,7 @@ const catArt = (() => {
     stroke(ctx, eye, line, 0.95);
     fill(ctx, eye, c.rim);
     ctx.save(); ctx.clip(eye);
-    const gx = p.gazeX * 0.62 * width + 0.12, gy = p.gazeY * 0.5;
+    const gx = lerp(p.gazeX * 0.62 * width + 0.12, -side * 0.95 * width, p.cross), gy = lerp(p.gazeY * 0.5, 0.75, p.cross);
     const iris = new Path2D(); disc(iris, gx * 0.5, gy * 0.5 + 0.1, w * 0.95, h * 0.88);
     fill(ctx, iris, gradient(ctx, 0, -h, 0, h, [[0, mixed(c.eyes, c.pupil, 0.25)], [0.45, c.eyes], [1, c.iris]]));
     const pupil = new Path2D(); disc(pupil, gx, gy, lerp(0.42, 1.58, p.pupil) * lerp(width, 1, 0.15), lerp(1.55, 1.72, p.pupil));
@@ -585,6 +585,13 @@ const catArt = (() => {
     return { left: x - 28 * scale, right: x + 28 * scale, top: y - 38 * scale, bottom: cat.state === 'held' ? y + HANG.bottom * scale : y };
   }
 
+  // Where the tip of its nose is on the screen.
+  function nose(cat) {
+    const now = catMotion.current(cat, size, reducedMotion.matches), p = now.pose, view = facing(now), [hx, hy] = view.at(p.hx, p.hy, 0, view.head), tilt = p.tilt * view.front[0] * RAD;
+    const sy = Math.sin(now.yaw), cy = Math.cos(now.yaw), sp = Math.sin(p.pitch), cp = Math.cos(p.pitch), z = 9.4, x = z * sy, y = 1.4 * cp + z * cy * sp;
+    return { x: Math.round(cat.x) + (hx + x * Math.cos(tilt) - y * Math.sin(tilt)) * size * now.side, y: Math.round(cat.y) + (hy + x * Math.sin(tilt) + y * Math.cos(tilt)) * size };
+  }
+
   // Whether the cat is drawn at (x, y). Only that pixel is drawn, into a 1×1 canvas.
   const probe = document.createElement('canvas');
   probe.width = probe.height = 1;
@@ -606,6 +613,7 @@ const catArt = (() => {
     setCoat: (coat) => { current = coatPaint(coat); },
     setScale: (scale) => { size = Math.max(1, Math.min(6, Math.round(scale) || 3)); },
     box,
+    nose,
     hit,
     get scale() { return size; },
     get padding() { return -ROOM.left * size; },
