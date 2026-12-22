@@ -66,6 +66,8 @@ input[type=color]{width:36px;height:28px;padding:0 2px;border:1px solid #b9b2a8;
   <button type="button" id="import">Import a cat…</button>
 </div>
 <p id="status" role="status" aria-live="polite"></p>
+<label for="friend">Second cat, to keep it company:
+  <select id="friend"></select></label>
 
 <h2>Size</h2>
 <label for="scale">Cat size: <span id="scaleName" class="value"></span></label>
@@ -171,7 +173,11 @@ function renderGallery() {
 function applySettings(s) {
   settings = s;
   const key = JSON.stringify(s.customCats);
-  if (key !== galleryKey) { galleryKey = key; renderGallery(); }
+  if (key !== galleryKey) {
+    galleryKey = key; renderGallery();
+    $('friend').replaceChildren(...[{ id: '', name: 'None' }, ...catCoats.all(s.customCats)].map((c) => Object.assign(document.createElement('option'), { value: c.id, textContent: c.name })));
+  }
+  $('friend').value = s.friend || '';
   for (const input of document.querySelectorAll('input[name=coat]')) input.checked = input.value === s.coat;
   $('interest').value = s.interest; $('lvl').textContent = LEVELS[s.interest];
   $('scale').value = s.scale; $('scaleName').textContent = SIZES[s.scale - 1];
@@ -185,6 +191,7 @@ $('interest').oninput = () => { $('lvl').textContent = LEVELS[$('interest').valu
 $('scale').oninput = () => { $('scaleName').textContent = SIZES[$('scale').value - 1]; window.catApi.setSettings({ scale: +$('scale').value }); };
 for (const k of ['nightSleep', 'launchAtLogin', 'purr']) $(k).onchange = () => window.catApi.setSettings({ [k]: $(k).checked });
 
+$('friend').onchange = () => window.catApi.setSettings({ friend: $('friend').value || null });
 $('breakMinutes').onchange = () => window.catApi.setSettings({ breakMinutes: +$('breakMinutes').value });
 
 async function exportCat(coat) {

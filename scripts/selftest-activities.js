@@ -21,7 +21,7 @@ const kit = (projection) => {
     fail(message) { throw new Error(message); },
     pose(x, y, state, extra = {}, one = cat) {
       const blank = newCat(); for (const key in one) if (!(key in blank)) delete one[key];
-      Object.assign(one, blank, { x, y, state, dur: 60, ...extra }); transit.delete(one);
+      Object.assign(one, blank, { coat: one.coat, x, y, state, dur: 60, ...extra }); transit.delete(one);
     },
     // Moves the pretend pointer, as the overlay would hear of it.
     point(x, y) { pointer = { x, y, at: performance.now() + 1e6 }; cursorSpeed = Math.hypot(x - env.cursor.x, y - env.cursor.y); env.cursor = { x, y }; updateHover(); },
@@ -415,6 +415,94 @@ function checkPresents(k) {
   return { frames: k.frames, checked: k.checked, png: k.sheet() };
 }
 
+// Two cats: they come and go as asked, keep each other company, share, and don't sit on top of one another.
+function checkFriends(k) {
+  const { s, u, middle, home, floors } = k, [first] = cats, start = { ...settings }, quiet = Math.random;
+  settings.scale = s;
+  const invite = (id) => receiveSettings({ ...settings, friend: id });
+  const both = (gap, state = 'sit', extra = {}) => { game = null; crowded = 0; toys = []; reminder = null; giftIn = Infinity; k.pose(middle - gap / 2, home.y, state, { dir: 1, ...extra }, cats[0]); k.pose(middle + gap / 2, home.y, state, { dir: -1, ...extra }, cats[1]); };
+  invite('domino'); let second = cats[1];
+  if (cats.length !== 2 || cat !== first || !second.coat || first.coat) k.fail('Choosing a second cat must bring one');
+  k.run('Dropping in', 4, () => !second.air && second.y === floorAt(second.x, second.y));
+  const coat = second.coat; invite('patches'); if (cats[1] !== second || second.coat === coat) k.fail('A different second cat must be the same cat in another coat');
+  invite('domino');
+  // Summoned anywhere, both are there, side by side.
+  for (const f of floors) for (const x of [f.x0 + catArt.padding, (f.x0 + f.x1) / 2, f.x1 - catArt.padding]) {
+    placeCats({ x, y: f.y }); k.visible('Summoned');
+    if (cats.some((c) => surfaceAt(c.x, c.y) !== f || c.y !== f.y) || Math.abs(first.x - second.x) < 30 * s) k.fail(`Both cats must come when called (${first.x}, ${second.x})`);
+  }
+  // Each thing they do together, from saying hello to the end of it, with both in view all the way.
+  settings.interest = 3;
+  const did = new Set(), watch = () => { for (const c of cats) did.add(c.state); };
+  for (const [kind, roll] of [['tag', 0.1], ['spar', 0.5], ['groom', 0.9]]) {
+    both(500 * u, 'sit', { dur: 0.3 }); second.dur = 60; sociableIn = 0; Math.random = () => 0.05;
+    k.run('Saying hello', 25, () => game?.kind === 'greet' && first.stateTime > 1 && !first.vx, watch);
+    Math.random = quiet; k.snap('Hello!', { x: (first.x + second.x) / 2, y: home.y });
+    const noses = cats.map((c) => catArt.nose(c)); if (Math.hypot(noses[0].x - noses[1].x, noses[0].y - noses[1].y) > 7 * s) k.fail(`They must touch noses, not stop ${Math.round(Math.hypot(noses[0].x - noses[1].x, noses[0].y - noses[1].y) / s)} units apart`);
+    if (first.dir === second.dir) k.fail('Two cats saying hello must face each other');
+    Math.random = () => roll; for (let t = 0; t < 3 && game?.kind === 'greet'; t += k.step) update(k.step); Math.random = quiet;
+    if (game?.kind !== kind) k.fail(`They must go on to ${kind}, not ${game?.kind}`);
+    let swaps = 0, was = first.state, leapt = 0;
+    k.run(`Playing ${kind}`, 30, () => !game || game.kind !== kind, () => {
+      watch(); if (kind === 'tag' && first.state !== was && ['tag', 'flee'].includes(first.state) && ['tag', 'flee'].includes(was)) swaps++; was = first.state;
+      const centre = { x: (first.x + second.x) / 2, y: home.y };
+      if (kind === 'tag' && game?.kind === kind) { if (first.air || second.air) { leapt++; if (Math.abs(first.x - second.x) < 20 * s) k.snap('Over the top', centre); } else if (first.vx && second.vx && first.stateTime > 0.8) k.snap('Tag', centre); }
+      if (first.state === 'spar' && first.stateTime > 1 && first.paw && first.rig.mix === 1) k.snap('Boxing', centre);
+      if (first.state === 'groom' && first.stateTime > 2) k.snap('Hold still', centre);
+    });
+    if (kind === 'tag' && !swaps) k.fail('Somebody must get caught');
+    if (!game && cats.some((c) => ['greet', 'groom', 'groomed', 'spar', 'tag', 'flee'].includes(c.state))) k.fail(`Both must stop when ${kind} is over`);
+  }
+  for (const state of ['visit', 'greet', 'tag', 'flee', 'jump', 'spar', 'groom', 'groomed']) if (!did.has(state)) k.fail(`Two cats must ${state}, not just ${[...did].join('/')}`);
+  // Cornered: over the top.
+  both(120 * u); second.x = home.x1 - catArt.padding - 4; first.x = second.x - 300 * u; game = { kind: 'tag', lead: second, other: first, left: 9, floor: home }; as(second, () => setState('flee', Infinity)); as(first, () => setState('tag', Infinity));
+  k.run('Cornered', 6, () => second.x < first.x && !second.air && second.y === home.y, () => { if (second.air && Math.abs(first.x - second.x) < 20 * s) k.snap('Over the top', { x: second.x, y: home.y }); });
+  // Any of it stops at once for a hand, a toy, a change of screens, or one of them being sent home.
+  const interrupt = (label, act) => { both(PAWS * s); game = { kind: 'spar', lead: first, other: second, left: 60, floor: home }; for (const c of cats) as(c, () => setState('spar', Infinity)); for (let i = 0; i < 20; i++) update(k.step); act(); for (let i = 0; i < 4; i++) update(k.step); if (game || cats.some((c) => c.state === 'spar')) k.fail(`${label} must stop the game`); };
+  interrupt('Picking one up', () => { env.cursor = { x: second.x, y: second.y - 20 * s }; as(second, pickUp); }); as(second, putDown); env.cursor = { x: -1, y: -1 };
+  interrupt('Dinner', () => toss('food')); interrupt('A new screen', () => placeCats());
+  interrupt('Going home', () => invite(null)); if (cats.length !== 1 || cat !== first) k.fail('Choosing none must send the second cat home');
+  invite('domino'); second = cats[1];
+  // Dinner for two: one each side, and the food goes down steadily until it's gone.
+  both(700 * u); first.dur = second.dur = 0.2; toss('food'); toyOf('food').x = middle + 60 * u; const bowl = toyOf('food');
+  let level = 5, together = 0;
+  k.run('Dinner for two', 40, () => !toyOf('food'), () => {
+    const now = Math.max(0, bowl.food - bowl.bite); if (now > level + 1e-6 || now < level - 0.1) k.fail(`The food must go down steadily, not from ${level} to ${now}`); level = now;
+    if (cats.every((c) => c.state === 'eat')) { together += k.step; if ((first.x < bowl.x) === (second.x < bowl.x)) k.fail('Two cats must eat from opposite sides'); if (together > 1.2) k.snap('Dinner for two', bowl); }
+  });
+  if (together < 2) k.fail('Two cats must eat together');
+  // Two in the same place make room for each other.
+  for (const x of [middle, home.x0 + catArt.padding, home.x1 - catArt.padding]) {
+    both(0); first.x = second.x = x; settings.interest = 0;
+    k.run('Making room', 10, () => Math.abs(first.x - second.x) > 40 * s);
+  }
+  // Off to see the other on the screen above; and a nap together, one's head on the other's back.
+  settings.interest = 4; const above = floors.reduce((a, b) => (b.y < a.y ? b : a));
+  both(500 * u); Object.assign(second, { x: (above.x0 + above.x1) / 2, y: above.y }); game = { kind: 'visit', lead: first, other: second, left: 60 }; as(first, () => setState('visit', Infinity));
+  if (!k.run('Visiting upstairs', 60, () => game?.kind === 'greet', () => { if (game) game.left = 30; }).has('climb')) k.fail('A cat must climb to see its friend');
+  settings.interest = 2; env.idle = 100;
+  for (const [x, dir] of [[middle, 1], [middle, -1], [home.x0 + catArt.padding + 10, 1], [home.x1 - catArt.padding - 10, 1]]) {
+    both(400 * u); Object.assign(second, { x, dir, state: 'sleep', dur: Infinity }); first.x = x + (x > middle ? -300 : 300) * u; as(first, () => nap(60));
+    if (!k.run('A nap together', 25, () => first.state === 'sleep' && first.stateTime > 1.5, () => { second.state = 'sleep'; }).has('snuggle')) k.fail('A sleepy cat must join its friend');
+    const gap = Math.abs(first.x - second.x) / s; if (gap < 15 || gap > 30 || first.dir !== second.dir) k.fail(`They must sleep in a heap the same way round, not ${gap} units apart`);
+    const head = first.dir * (second.x - first.x) > 0 ? first : second; if (frontFirst()[0] !== head) k.fail('A head must rest on the other\'s back, not behind it');
+    k.snap('Nap time', { x: (first.x + second.x) / 2, y: home.y });
+  }
+  env.idle = 0;
+  // Left to themselves with everything to play with: always in view, and never in a heap for long unless they mean it.
+  settings.interest = 4; both(300 * u); sociableIn = 0; let heap = 0, seconds = 0;
+  for (let t = 0; t < 40; t += k.step) {
+    if (Math.abs(t - 12) < k.step / 2) toss('yarn'); if (Math.abs(t - 22) < k.step / 2) { toys = []; toss('box'); } if (Math.abs(t - 30) < k.step / 2) toss('butterfly');
+    update(k.step); k.visible('Two cats at large'); seconds += k.step;
+    heap = first.y === second.y && !first.vx && !second.vx && !game && !first.inBox && !second.inBox && cats.every((c) => ['sit', 'loaf', 'lick', 'smug'].includes(c.state)) && Math.abs(first.x - second.x) < 25 * s ? heap + k.step : 0;
+    if (heap > 5) k.fail('Two cats must not sit on top of each other');
+  }
+  // A click finds whichever is in front, and only that one is picked up.
+  both(0); second.x = first.x + 20 * s; inFront = second; const n = catArt.nose(second); if (catAt(n.x, n.y) !== second) k.fail('The cat in front must be the one you touch');
+  receiveSettings({ ...start, friend: null }); game = null; inFront = null;
+  return { frames: k.frames, checked: k.checked, png: k.sheet() };
+}
+
 // The purr is silent unless it is turned on, only plays for a contented cat, and stops when the fuss does.
 function checkPurr(k) {
   const audio = window.AudioContext, made = [];
@@ -446,7 +534,7 @@ function checkPurr(k) {
   } finally { purr.off(); window.AudioContext = audio; }
 }
 
-const checks = { breaks: checkBreaks, presents: checkPresents, butterfly: checkButterfly, box: checkBox, touch: checkTouch, purr: checkPurr };
+const checks = { friends: checkFriends, breaks: checkBreaks, presents: checkPresents, butterfly: checkButterfly, box: checkBox, touch: checkTouch, purr: checkPurr };
 // The code that runs one of the checks in the page, with the cat at the given size.
 const code = (name, scale, projection) => `(() => {
   const previous = catArt.scale;

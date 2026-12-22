@@ -3,7 +3,7 @@
 // events, so it can tell at once when the pointer leaves; the rest of the time it goes by the cursor position it is sent.
 let pointer = null, overCat = null, grip = null; // grip: a cat with the mouse button down on it
 const hand = () => (pointer && performance.now() - pointer.at < 100 ? pointer : env.cursor);
-const catAt = (x, y) => cats.find((c) => catArt.hit(c, x, y)) || null;
+const catAt = (x, y) => frontFirst().find((c) => catArt.hit(c, x, y)) || null;
 
 function updateHover() {
   const p = hand(), over = grip ? grip.cat : p.x >= 0 ? catAt(p.x, p.y) : null;
@@ -132,5 +132,6 @@ function pat() {
 function contentment(c) {
   if (enjoying(c)) return c.unstroked < 1.2 && !c.kick ? 1 - c.huff : 0;
   if (c.state === 'settle') return c.stateTime > 2 ? 0.45 : 0;
+  if (c.state === 'groomed') return 0.5;
   return c.state === 'held' && c.stateTime > 2 && Math.abs(c.sway) < 2 ? 0.45 : 0;
 }

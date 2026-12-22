@@ -602,12 +602,13 @@ const catArt = (() => {
     probeContext.setTransform(1, 0, 0, 1, 0, 0);
     probeContext.clearRect(0, 0, 1, 1);
     probeContext.setTransform(1, 0, 0, 1, -Math.floor(x), -Math.floor(y));
-    render(probeContext, cat, current, size, { extras: false });
+    render(probeContext, cat, cat.coat || current, size, { extras: false });
     return probeContext.getImageData(0, 0, 1, 1).data[3] > 127;
   }
 
   return {
-    draw: (ctx, cat, options) => render(ctx, cat, current, size, options),
+    paint: coatPaint,
+    draw: (ctx, cat, options) => render(ctx, cat, cat.coat || current, size, options),
     drawCoat: (ctx, cat, coat, scale = size, options) => render(ctx, cat, coatPaint(coat), scale, options),
     animate: (cat, dt) => catMotion.animate(cat, dt, size, reducedMotion.matches),
     setCoat: (coat) => { current = coatPaint(coat); },

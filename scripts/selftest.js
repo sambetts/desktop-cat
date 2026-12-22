@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const activities = require('./selftest-activities.js');
 const multiMonitor = process.argv.includes('--multi-monitor');
-// --part=core, climbing, activities or company runs just that much of it, so the parts can run side by side.
+// --part=core, climbing, activities, company or friends runs just that much of it, so the parts can run side by side.
 const part = process.argv.find((a) => a.startsWith('--part='))?.slice(7), runs = (name) => !part || part === name;
 const mixedDpi = multiMonitor && process.platform === 'win32';
 // Never read or overwrite the real user's settings and custom cats; start every run from defaults.
@@ -114,7 +114,7 @@ function checkSprites(scale = 3) {
     ['Watching', { look: { x: -200, y: -300 } }], ['Trotting', { state: 'walk', vx: 75 * s }], ['Galloping', { state: 'zoom', vx: 170 * s }],
     ['Landing', { state: 'jump', air: true, vy: 200 * s }], ['Turning round', { state: 'settle', stateTime: 0.2 }],
     ['Stroked', { state: 'petted' }], ['Had enough', { state: 'petted', huff: 1, low: true }], ['Belly rub', { state: 'belly' }], ['Bunny kicks', { state: 'belly', kick: 1 }],
-    ['Sniffing', { state: 'sniff' }], ['Finding a present', { state: 'find' }], ['On its nose', { state: 'nosed', dur: 60, stateTime: 1 }], ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
+    ['Sniffing', { state: 'sniff' }], ['Finding a present', { state: 'find' }], ['Touching noses', { state: 'greet' }], ['Washing', { state: 'groom', stateTime: 1 }], ['Being washed', { state: 'groomed' }], ['On its nose', { state: 'nosed', dur: 60, stateTime: 1 }], ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
     ['Batting', { state: 'bat', paw: { x: 20 * s, y: -10 * s } }], ['Paw raised', { state: 'bat', paw: { x: 18 * s, y: -26 * s } }],
   ];
   const atlas = document.createElement('canvas');
@@ -191,7 +191,7 @@ function checkMotion() {
     }
     // Any behaviour can follow any other, mid-blend, facing either way.
     const states = [{ state: 'walk', vx: 66 }, { state: 'sit' }, { state: 'zoom', vx: 500 }, { state: 'lick' }, { state: 'loaf' }, { state: 'jump', air: true, vy: -500 }, { state: 'sleep' }, { state: 'stretch' },
-      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' }, { state: 'nosed', dur: 1.2 }, { state: 'sniff' }, { state: 'find' }, { state: 'box', inBox: { x: 1500, y: 900 } },
+      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' }, { state: 'nosed', dur: 1.2 }, { state: 'sniff' }, { state: 'find' }, { state: 'greet' }, { state: 'groom' }, { state: 'groomed' }, { state: 'spar' }, { state: 'box', inBox: { x: 1500, y: 900 } },
       { state: 'bat', paw: { x: 20 * s, y: -10 * s } }, { state: 'sit', look: { x: -900, y: -500 } }];
     let seed = 11, blended = 0;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -831,6 +831,12 @@ async function checkGallery(overlay, output) {
     const unchanged = await js('window.catApi.getSettings()');
     assert.deepEqual([unchanged.scale, unchanged.coat, unchanged.interest, unchanged.nightSleep, unchanged.breakMinutes, unchanged.customCats, unchanged.evil],
       [5, 'midnight', 2, true, 0, [], undefined], 'Invalid settings must be ignored');
+    await fill({ friend: 'patches' });
+    await waitFor('a second cat', () => cat('cats.length === 2 && settings.friend === "patches"'));
+    await js("window.catApi.setSettings({ friend: 'nobody' })"); await sleep(100);
+    assert.equal((await js('window.catApi.getSettings()')).friend, 'patches', 'A second cat nobody has heard of must be ignored');
+    await fill({ friend: '' });
+    await waitFor('one cat again', () => cat('cats.length === 1 && settings.friend === null'));
     await fill({ breakMinutes: 45 });
     await waitFor('break reminders', () => cat('settings.breakMinutes === 45'));
     await fill({ breakMinutes: 0 });
@@ -950,7 +956,7 @@ async function checkCatMenu(overlay) {
     await waitFor('the cat menu', () => menus.length === 1);
     const labels = menus[0].items.map((item) => item.label);
     assert.equal(labels[0], 'Cat', 'The cat menu needn\'t offer to bring the cat');
-    for (const label of ['Size', 'Interest level', 'Toss a yarn ball', 'Laser pointer (20s)', 'Put out or clear away the box', 'Let out a butterfly', 'Fill food bowl', 'Settings…', 'Quit']) {
+    for (const label of ['Second cat', 'Size', 'Interest level', 'Toss a yarn ball', 'Laser pointer (20s)', 'Put out or clear away the box', 'Let out a butterfly', 'Fill food bowl', 'Settings…', 'Quit']) {
       assert.ok(labels.includes(label), `The cat menu must include ${label}`);
     }
     const today = new Date(), christmas = today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 6);
@@ -1044,7 +1050,7 @@ function checkTurning() {
 }
 
 // What there is to do with the cat (see selftest-activities.js), and the cat sizes to check each at.
-const ACTIVITIES = { touch: [3, 6], purr: [3], box: [3, 6], butterfly: [3, 6] }, COMPANY = { breaks: [3, 6], presents: [3, 6] };
+const ACTIVITIES = { touch: [3, 6], purr: [3], box: [3, 6], butterfly: [3, 6] }, COMPANY = { breaks: [3, 6], presents: [3, 6] }, FRIENDS = { friends: [3, 6] };
 async function checkActivities(overlay, stage, all) {
   await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const passed = [];
@@ -1130,9 +1136,18 @@ app.whenReady().then(async () => {
         assert.deepEqual(geometry.cursor, { x: 2000, y: 1416 }, 'Cursor must take the same physical-coordinate path as displays');
       }
     }
+    // Screens arriving while the page is still loading must not leave the cat stranded.
+    const latest = await overlay.webContents.executeJavaScript('env');
+    for (let i = 0; i < 4; i++) {
+      const loaded = new Promise((resolve) => overlay.webContents.once('did-finish-load', resolve)), flood = setInterval(() => overlay.webContents.send('env', latest), 1);
+      overlay.webContents.reload(); await loaded; clearInterval(flood);
+      const placed = await overlay.webContents.executeJavaScript(`new Promise((resolve) => { const end = performance.now() + 2000, check = () => (env.floors.some((f) => f.primary) || performance.now() > end ? resolve(cat.x) : setTimeout(check, 20)); check(); })`);
+      assert.equal(placed, initial.x, 'Cat must start on the primary monitor even if the screens arrive early');
+    }
     overlay.webContents.debugger.attach('1.3');
     if (runs('activities')) await checkActivities(overlay, (label) => { stage = label; }, ACTIVITIES);
     if (runs('company')) await checkActivities(overlay, (label) => { stage = label; }, COMPANY);
+    if (runs('friends')) await checkActivities(overlay, (label) => { stage = label; }, FRIENDS);
     if (runs('climbing')) await checkClimbs(overlay, (label) => { stage = label; });
     if (!runs('core')) return clearTimeout(timeout), app.exit(0);
     stage = 'sprite checks';

@@ -9,7 +9,7 @@ A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires 
     npm run dist       # package with electron-builder (fetched on demand)
     npx electron scripts/selftest.js   # smoke test (use xvfb-run --no-sandbox on headless Linux)
     npx electron scripts/selftest.js --multi-monitor   # simulated mixed-DPI four-screen regression test
-    # add --part=core, --part=climbing, --part=activities or --part=company to run just that part
+    # add --part=core, --part=climbing, --part=activities, --part=company or --part=friends to run just that part
 
 ## Installing behind a restricted npm registry
 - The default install only needs `electron` and the optional `active-win`. `electron-builder` is not installed by `npm ci`; `npm run dist` downloads it with `npx`, so run packaging where the public npm registry is reachable.
@@ -25,6 +25,7 @@ A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires 
 - Meals: each bowl is the next dish on the menu, kibble, then sardines, then salmon. The cat trots over (climbing down from a window or between screens if it has to), stands beside the bowl and eats it in five helpings, and what's in the bowl goes down as it does, to the last fishbone. The empty bowl is cleared away a few seconds later.
 - Cardboard box: **Put out or clear away the box** in the menu drops one near the cat. It gives the box a sniff, hops in, and peers over the edge or ducks down out of sight. It springs out at a ball rolling past, gets out for dinner, and naps in there. You can lift the cat out of the box, or drop it in.
 - Butterfly: **Let out a butterfly** in the menu, or wait for one to find its own way in. It flits between your screens and rests on floors and on top of the active window. The cat creeps up on it, leaps, and misses. If the cat sits still instead, the butterfly may land on its nose.
+- Second cat: choose one under **Second cat** in the menu or in settings. The two touch noses, wash each other's ears, box, play tag, visit each other across your screens, share a bowl, and curl up together for a nap. Each can be stroked, picked up and given the box on its own. **Bring cat here** brings both.
 - Presents: now and then, and sooner if you've just made a fuss of it, the cat finds a toy mouse, carries it over in its mouth, drops it by your cursor and looks pleased with itself.
 - Break reminders: off unless you choose a time under **Remind me to take a break** in settings. After that long at the computer (three minutes without touching it counts as a break), the cat comes to the screen you're using, sits facing you and shows you a good stretch. Click it, stroke it or take a break, and it leaves you be. Ignore it, and it asks again in ten minutes.
 - Christmas: from 1 December to 6 January the menu also has **Toss a bauble**, which the cat plays with like a ball.
@@ -53,5 +54,5 @@ A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires 
 ## Known limits
 - No global click detection (would need a native hook such as uiohook-napi); the cat only notices clicks on itself.
 - Wayland: always-on-top transparent overlay, cursor polling and active-window lookup are unreliable.
-- The cat is drawn as vector art at your screen's own resolution: how it looks is in `renderer/cat-art.js`, its poses, gaits and the blending between them in `renderer/cat-motion.js`, food and toys in `renderer/props.js`, coats and the cat file format in `renderer/coats.js`, and behaviour in `renderer/cat.js`, with stroking and carrying in `renderer/hands.js`, the box and butterfly in `renderer/play.js`, break reminders and presents in `renderer/company.js` and the purr in `renderer/purr.js`.
+- The cat is drawn as vector art at your screen's own resolution: how it looks is in `renderer/cat-art.js`, its poses, gaits and the blending between them in `renderer/cat-motion.js`, food and toys in `renderer/props.js`, coats and the cat file format in `renderer/coats.js`, and behaviour in `renderer/cat.js`, with stroking and carrying in `renderer/hands.js`, the box and butterfly in `renderer/play.js`, break reminders and presents in `renderer/company.js`, the second cat in `renderer/friends.js` and the purr in `renderer/purr.js`.
 - Other cat designs (Classic, Floof and Bean) are kept as prototypes in `design/prototypes/`. Open its `index.html` in a browser to see them animated next to the app's cat; `options.png` is the original comparison.

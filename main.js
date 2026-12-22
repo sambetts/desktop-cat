@@ -9,7 +9,7 @@ try { getActiveWindow = require('active-win'); } catch { /* optional: perching d
 
 const LEVELS = ['Ignore everything', 'Aloof', 'Curious', 'Playful', 'Play with everything'];
 const SIZES = ['Tiny', 'Small', 'Normal', 'Large', 'Huge', 'Giant']; // whole-pixel sprite scales 1–6
-const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, purr: false, breakMinutes: 0, coat: 'tabby', scale: 3, customCats: [] };
+const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, purr: false, breakMinutes: 0, coat: 'tabby', friend: null, scale: 3, customCats: [] };
 const BREAKS = [0, 30, 45, 60, 90]; // minutes of work before the cat suggests a break; 0 for never
 const festive = (day = new Date()) => day.getMonth() === 11 || (day.getMonth() === 0 && day.getDate() <= 6);
 const CAT_FILES = [{ name: 'Desktop Cat', extensions: ['json'] }];
@@ -27,6 +27,7 @@ function cleanSettings(patch, customCats) {
   if (BREAKS.includes(patch.breakMinutes)) clean.breakMinutes = patch.breakMinutes;
   for (const key of ['nightSleep', 'launchAtLogin', 'purr']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
   if (typeof patch.coat === 'string' && catExists(patch.coat, customCats)) clean.coat = patch.coat;
+  if (patch.friend === null || (typeof patch.friend === 'string' && catExists(patch.friend, customCats))) clean.friend = patch.friend; // a second cat
   return clean;
 }
 
@@ -41,6 +42,7 @@ function load() {
 function applySettings(patch) {
   settings = { ...settings, ...patch };
   if (!catExists(settings.coat)) settings.coat = DEFAULTS.coat;
+  if (settings.friend && !catExists(settings.friend)) settings.friend = null;
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
   fs.writeFileSync(settingsFile(), JSON.stringify(settings));
   app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin });
@@ -158,6 +160,7 @@ function menuTemplate({ summon = true } = {}) {
   return [
     ...(summon ? [{ label: 'Bring cat here', click: summonCat }] : []),
     { label: 'Cat', submenu: coats.all(settings.customCats).map((c) => radio(c.name, settings.coat === c.id, { coat: c.id })) },
+    { label: 'Second cat', submenu: [radio('None', !settings.friend, { friend: null }), ...coats.all(settings.customCats).map((c) => radio(c.name, settings.friend === c.id, { friend: c.id }))] },
     { label: 'Size', submenu: SIZES.map((label, i) => radio(label, settings.scale === i + 1, { scale: i + 1 })) },
     { type: 'separator' },
     { label: 'Interest level', enabled: false },
