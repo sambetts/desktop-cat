@@ -9,7 +9,7 @@ try { getActiveWindow = require('active-win'); } catch { /* optional: perching d
 
 const LEVELS = ['Ignore everything', 'Aloof', 'Curious', 'Playful', 'Play with everything'];
 const SIZES = ['Tiny', 'Small', 'Normal', 'Large', 'Huge', 'Giant']; // whole-pixel sprite scales 1–6
-const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, coat: 'tabby', scale: 3, customCats: [] };
+const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, purr: false, coat: 'tabby', scale: 3, customCats: [] };
 const CAT_FILES = [{ name: 'Desktop Cat', extensions: ['json'] }];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = { ...DEFAULTS };
@@ -22,7 +22,7 @@ function cleanSettings(patch, customCats) {
   if (!patch || typeof patch !== 'object') return clean;
   if (Number.isInteger(patch.interest) && patch.interest >= 0 && patch.interest < LEVELS.length) clean.interest = patch.interest;
   if (Number.isInteger(patch.scale) && patch.scale >= 1 && patch.scale <= SIZES.length) clean.scale = patch.scale;
-  for (const key of ['nightSleep', 'launchAtLogin']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
+  for (const key of ['nightSleep', 'launchAtLogin', 'purr']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
   if (typeof patch.coat === 'string' && catExists(patch.coat, customCats)) clean.coat = patch.coat;
   return clean;
 }

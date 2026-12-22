@@ -9,6 +9,7 @@ A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires 
     npm run dist       # package with electron-builder (fetched on demand)
     npx electron scripts/selftest.js   # smoke test (use xvfb-run --no-sandbox on headless Linux)
     npx electron scripts/selftest.js --multi-monitor   # simulated mixed-DPI four-screen regression test
+    # add --part=core, --part=climbing or --part=activities to run just that part
 
 ## Installing behind a restricted npm registry
 - The default install only needs `electron` and the optional `active-win`. `electron-builder` is not installed by `npm ci`; `npm run dist` downloads it with `npx`, so run packaging where the public npm registry is reachable.
@@ -26,9 +27,11 @@ A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires 
 - Climbing: a playful cat climbs up and down the edges between stacked screens and up the side of a window too tall to jump onto, to reach a yarn ball or explore. A lazier cat sits below what it can't reach, tail twitching and chattering, and may eventually work up the courage. Climbing is rare at low interest and common at level 4. A climbing or leaping cat may pass in front of a taskbar.
 - Body language: eyes follow what it's watching and go wide on the hunt, the tail twitches when it's hunting, it slow-blinks at a cursor resting quietly nearby, and at level 3+ it sometimes gets the zoomies, most often around dawn and dusk.
 - Moves like a cat: it walks, trots and gallops with its own footfall for each, with planted paws that stay put on the floor. It leans into jumps and soaks up landings, turns round by way of facing you, head first and tail last, and every pose flows into the next. Its head, eyes and ears turn towards what it's watching.
-- Silent for now; no meows or purrs. Reduced-motion settings freeze the decorative animation, slow blinks and zoomies, and a batting cat holds its paw out rather than swiping.
+- Stroke it: move the cursor back and forth over the cat. It leans in with its eyes shut, and if you keep going it may roll over for a belly rub. Overdo it and its ears go back and its tail lashes, then you get a gentle swat, or your cursor hugged and kicked. Stop when it has had enough and it slow-blinks a thank you.
+- Pick it up: drag the cat with the left mouse button. It dangles from the cursor by its scruff and swings as you move, across any of your screens. Let go and it lands on its feet, on the floor or on top of the active window. A click is just a pat.
+- Silent unless you turn on **Purr out loud when stroked** in settings. Reduced-motion settings freeze the decorative animation, slow blinks and zoomies, and a batting cat holds its paw out rather than swiping.
 - Starts on the primary monitor. Supports stacked, offset and mixed-DPI monitors, keeps the full sprite above shorter-screen edges, and returns to the primary screen after display-layout changes.
-- Right-click the cat for the same menu as the tray icon. The overlay lets clicks through everywhere except on the cat itself, so other clicks on the cat do nothing.
+- Right-click the cat for the same menu as the tray icon. The overlay lets clicks through everywhere except on the cat itself.
 - Lost the cat? Right-click the tray icon and choose **Bring cat here** to summon it onto that screen.
 
 ## Cats and size
@@ -45,5 +48,5 @@ A cartoon tabby that lives on your desktop (Electron, cross-platform). Requires 
 ## Known limits
 - No global click detection (would need a native hook such as uiohook-napi); the cat only notices clicks on itself.
 - Wayland: always-on-top transparent overlay, cursor polling and active-window lookup are unreliable.
-- The cat is drawn as vector art at your screen's own resolution: how it looks is in `renderer/cat-art.js`, its poses, gaits and the blending between them in `renderer/cat-motion.js`, food and toys in `renderer/props.js`, coats and the cat file format in `renderer/coats.js`, and behaviour in `renderer/cat.js`.
+- The cat is drawn as vector art at your screen's own resolution: how it looks is in `renderer/cat-art.js`, its poses, gaits and the blending between them in `renderer/cat-motion.js`, food and toys in `renderer/props.js`, coats and the cat file format in `renderer/coats.js`, and behaviour in `renderer/cat.js`, with stroking and carrying in `renderer/hands.js` and the purr in `renderer/purr.js`.
 - Other cat designs (Classic, Floof and Bean) are kept as prototypes in `design/prototypes/`. Open its `index.html` in a browser to see them animated next to the app's cat; `options.png` is the original comparison.

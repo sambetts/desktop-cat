@@ -8,16 +8,18 @@ const catMotion = (() => {
   // 0 → 1 → 0 as t goes from a to b.
   const bump = (t, a, b) => (t <= a || t >= b ? 0 : Math.sin((t - a) / (b - a) * Math.PI));
 
-  // The space each kind of pose has to stay inside: standing, and climbing (hugging a wall at x = 0).
-  const ROOM = { left: -28, right: 28, top: -38, bottom: 0 }, WALL = { left: -34, right: 0, top: -51, bottom: 0 };
+  // The space each kind of pose has to stay inside: standing, climbing (hugging a wall at x = 0), and dangling from a hand.
+  const ROOM = { left: -28, right: 28, top: -38, bottom: 0 }, WALL = { left: -34, right: 0, top: -51, bottom: 0 }, HANG = { left: -28, right: 28, top: -38, bottom: 13 };
+  const roomFor = (key) => (key === 'climb' ? WALL : key === 'held' ? HANG : ROOM);
 
   // p, m, c: pelvis, middle of the back and chest, each x, y and radius. h: head. fn/ff/hn/hf: front/hind paws, near and
   // far, each x, y and a (paw angle); hnk/hfk: hock angles. t0–t3: tail angles from root to tip, tl its length, tw its sway.
+  // roll: how far the body has rolled over, belly towards you and then up.
   const stand = {
     px: -9.2, py: -14.3, pr: 5.9, mx: -1.6, my: -14, mr: 5.5, cx: 6, cy: -14.7, cr: 6, hx: 13, hy: -24.4, tilt: 0,
     fnx: 6.4, fny: 0, fna: 0, ffx: 8.8, ffy: 0, ffa: 0, hnx: -11, hny: 0, hna: 0, hnk: -112, hfx: -8.4, hfy: 0, hfa: 0, hfk: -112,
     t0: -158, t1: -122, t2: -92, t3: -35, tl: 21, tw: 5, thigh: 5, yaw: 0.52, pitch: 0, lid: 0, pupil: 0.3, mouth: 0, tongue: 0,
-    ear: 0, earL: 0, earR: 0, breath: 0, over: 0, wrap: 0, tuck: 0, smile: 0, brow: 0, give: 1.32,
+    ear: 0, earL: 0, earR: 0, breath: 0, over: 0, wrap: 0, tuck: 0, smile: 0, brow: 0, give: 1.32, roll: 0,
   };
   const pose = (base, changes) => ({ ...base, ...changes });
   const sit = pose(stand, {
@@ -54,6 +56,18 @@ const catMotion = (() => {
     px: -9.6, py: -13.4, pr: 5.7, mx: -9.4, my: -20.6, mr: 5.3, cx: -8.8, cy: -27.6, cr: 5.6, hx: -12.2, hy: -37.4,
     fnx: -0.2, fny: -32, fna: -90, ffx: -0.2, ffy: -34, ffa: -90, hnx: -0.2, hny: -9, hna: -90, hnk: -200, hfx: -0.2, hfy: -7, hfa: -90, hfk: -200,
     t0: -245, t1: -232, t2: -205, t3: -150, tl: 14, give: 1.05, yaw: 0.2, pitch: -0.18, pupil: 0.6,
+  });
+  // Picked up by the scruff: long, limp and a little put out.
+  const held = pose(stand, {
+    px: -4.6, py: 0.4, pr: 5.9, mx: -4.6, my: -6.8, mr: 5.4, cx: -3, cy: -14.2, cr: 5.7, hx: 3.4, hy: -23.6,
+    fnx: 7.4, fny: -8.6, fna: 24, ffx: 9.8, ffy: -9.8, ffa: 24, hnx: 1.2, hny: 12, hna: 24, hnk: -112, hfx: 4.2, hfy: 10.6, hfa: 24, hfk: -112,
+    t0: 128, t1: 104, t2: 84, t3: 10, tl: 11.5, tw: 4, thigh: 5, yaw: 0.16, give: 1.12, ear: 0.2, pupil: 0.75,
+  });
+  // Flat out on its back for a belly rub, paws in the air.
+  const belly = pose(stand, {
+    px: -9.6, py: -6.9, pr: 6.3, mx: -2, my: -7, mr: 6.3, cx: 5.4, cy: -6.6, cr: 5.9, hx: 13.4, hy: -11.6, tilt: 74,
+    fnx: 1.6, fny: -17.2, fna: 128, ffx: 5, ffy: -19, ffa: 128, hnx: -7.6, hny: -17.4, hna: 150, hnk: 40, hfx: -12.4, hfy: -16.4, hfa: 150, hfk: 40,
+    t0: -188, t1: -186, t2: -176, t3: -140, tl: 14, tw: 6, thigh: 5, yaw: 0.06, pitch: 0.05, lid: 1, smile: 1, roll: 128,
   });
   // Leaping: springing up, gathered at the top, and reaching for the ground.
   const rise = pose(stand, {
@@ -120,16 +134,17 @@ const catMotion = (() => {
 
   // ---- which pose ----
   function poseKey(cat) {
-    if (cat.state === 'climb') return 'climb';
+    if (cat.state === 'climb' || cat.state === 'held') return cat.state;
     if (cat.air || Math.abs(cat.vy) > 1) return 'air';
-    if (['sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready'].includes(cat.state)) return cat.state;
+    if (['sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready', 'belly'].includes(cat.state)) return cat.state;
+    if (cat.state === 'petted') return cat.low ? 'cosy' : 'petted';
     if (Math.abs(cat.vx) > 1) return 'go';
     if (cat.state === 'settle') return (cat.stateTime || 0) > 1.9 ? 'knead' : 'settle';
     if (cat.state === 'lick' || cat.state === 'bat') return cat.state;
     return 'sit';
   }
-  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit };
-  const BLEND = { air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
+  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf };
+  const BLEND = { held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
 
   // The pose for this moment. `still` (reduced motion) stops the clock and the footwork.
   function target(cat, scale, rig, still) {
@@ -160,7 +175,7 @@ const catMotion = (() => {
     const flick = (rate, size) => wave(t * rate) * size;
     if (hunting) { p.t3 += flick(2.6, 34); p.t2 += flick(2.6, 12) * wave(t * 0.7); p.tw = 3; p.pupil = 1; }
     else if (cat.state === 'smug') { p.t2 += flick(0.9, 16); p.t3 += flick(0.9, 40); }
-    else if (key === 'loaf' || key === 'sit' || key === 'lick' || key === 'eat') p.t3 += bump(fract(t / 5.3), 0.1, 0.42) * wave(t * 1.2) * 48;
+    else if (key === 'loaf' || key === 'cosy' || key === 'sit' || key === 'lick' || key === 'eat') p.t3 += bump(fract(t / 5.3), 0.1, 0.42) * wave(t * 1.2) * 48;
     else if (key === 'go') { p.t2 += wave(phase - 0.15) * 9; p.t3 += wave(phase - 0.3) * 20; }
 
     if (key === 'ready') {
@@ -181,6 +196,28 @@ const catMotion = (() => {
       const reach = still ? 1 : bump(clamp(since, 0.1, 1.95), 0, 2);
       p.cy += reach * 0.6; p.py -= reach * 0.9; p.fnx += reach * 1.6; p.ffx += reach * 1.6; p.t3 += reach * 20;
       p.mouth = bump(since, 0.35, 1.7); p.hy -= p.mouth * 0.8; p.pitch -= p.mouth * 0.2; p.ear += p.mouth * 0.4;
+    } else if (key === 'petted' || key === 'cosy') {
+      // Eyes shut, pushing its head up into the hand, until it has had about enough and its tail says so.
+      const huff = cat.huff || 0, sway = still ? 0 : wave(t * 0.55), press = still ? 0 : wave(t * 1.1);
+      p.lid = lerp(1, 0.45, huff); p.smile = 1 - huff; p.hy -= key === 'cosy' ? 0.6 : 0.9; p.pitch -= 0.12; p.tilt += sway * 4; p.hx += sway * 0.5; p.ear += 0.12 + huff * 0.6; p.brow = huff;
+      if (key === 'petted') { p.t1 += 40; p.t2 += 62; p.t3 += 30 + sway * 16; p.tl += 1; p.fny = -Math.max(0, press) * 1.3 * (1 - huff); p.ffy -= Math.max(0, -press) * 1.3 * (1 - huff); }
+      p.t3 += huff * flick(2.2, 46); p.t2 += huff * flick(2.2, 16);
+    } else if (key === 'belly') {
+      const paddle = still ? 0 : wave(t * 0.8), kick = still ? 0 : cat.kick || 0, beat = wave(t * 5.5);
+      p.fny += paddle * 0.9; p.ffy -= paddle * 0.9; p.fna += paddle * 14; p.ffa -= paddle * 14; p.hnx += paddle * 0.6; p.hfx -= paddle * 0.6; p.tilt += wave(t * 0.4) * (still ? 0 : 5);
+      p.t3 += (still ? 0 : wave(t * 0.6)) * 30;
+      if (cat.kick > 0) { // got you! holds on with its front paws and kicks with the back ones
+        p.fnx += 1.4; p.ffx += 2.4; p.fny += 1.2; p.fna -= 30; p.ffa -= 30; p.hnx += 4 + beat * 3.4 * kick; p.hfx += 5 - beat * 3.4 * kick; p.hny += beat * 1.6 * kick; p.hfy -= beat * 1.6 * kick;
+        p.lid = 0.25; p.smile = 0; p.pupil = 1; p.ear = 0.7; p.brow = 1; p.mouth = 0.3; p.t3 += beat * 20;
+      }
+    } else if (key === 'held') {
+      // Startled at first, then resigned to it. The body swings under the hand, and now and then the legs have a go at running.
+      const swing = still ? 0 : cat.swing || 0, calm = ease(clamp((since - 1) / 1.2, 0, 1)) * (1 - clamp(Math.abs(cat.sway || 0) / 5, 0, 1)), run = still ? 0 : bump(fract(since / 6.5), 0.62, 0.84);
+      const at = (y) => swing * (y + 25) * cat.dir; // how far each part swings, by how far below the hand it is
+      for (const k of ['m', 'p', 'fn', 'ff', 'hn', 'hf']) p[`${k}x`] += at(p[`${k}y`]) * 0.8;
+      p.hx += at(-23) * 0.5; p.tilt += swing * 12 * cat.dir; for (const k of ['t0', 't1', 't2']) p[k] -= swing * 22 * cat.dir;
+      for (const [k, o] of [['fn', 0], ['ff', 0.5], ['hn', 0.5], ['hf', 0]]) { const s = wave(since * 2.2 + o) * run; p[`${k}x`] += s * 2.4; p[`${k}a`] += s * 24; }
+      p.lid = Math.max(p.lid, calm * 0.42); p.pupil = lerp(1, 0.35, calm); p.ear = lerp(0.34, 0.1, calm); p.t3 += wave(t * 0.8) * (still ? 0 : 18);
     } else if (key === 'lick') wash(p, still ? 0.3 : since);
     else if (key === 'bat' && cat.paw) {
       // The paw reaches for its target (cat.paw, from the feet in screen pixels) as far as the leg allows.
@@ -227,7 +264,7 @@ const catMotion = (() => {
   }
 
   // Head, eyes and ears follow whatever has the cat's attention. The eyes lead and the head comes after them.
-  const FACES = new Set(['sit', 'go', 'stalk', 'ready', 'loaf', 'climb', 'air', 'bat', 'knead', 'settle']);
+  const FACES = new Set(['held', 'petted', 'cosy', 'sit', 'go', 'stalk', 'ready', 'loaf', 'climb', 'air', 'bat', 'knead', 'settle']);
   function lookTarget(cat, scale) {
     if (!cat.look) return { x: 0, y: 0, on: 0 };
     const x = cat.look.x * cat.dir / scale, y = cat.look.y / scale + 24, d = Math.hypot(x, y, 26);
@@ -237,7 +274,7 @@ const catMotion = (() => {
     const look = rig ? rig.look : lookTarget(cat, scale);
     p.gazeX = look.x; p.gazeY = look.y;
     if (FACES.has(key)) {
-      const free = key === 'sit' ? 1 : key === 'loaf' || key === 'knead' ? 0.6 : 0.4;
+      const free = key === 'sit' ? 1 : key === 'loaf' || key === 'knead' ? 0.6 : key === 'petted' || key === 'cosy' ? 0.7 : 0.4;
       p.yaw = lerp(p.yaw, clamp(look.x * 0.85, -0.62, 0.72), look.on * free);
       p.pitch += clamp(look.y * 0.5, -0.34, 0.26) * look.on * free;
       p.tilt += look.on * free * look.x * look.y * -7;
@@ -269,11 +306,11 @@ const catMotion = (() => {
     return p;
   }
 
-  // The last pose as seen from where the cat is now. Stepping onto a wall or off the top of one moves its origin, not its
-  // body. Any other sudden move is the cat being put back on a screen, where all of it has to be at once.
+  // The last pose as seen from where the cat is now. Stepping onto a wall or off the top of one, or being put down, moves its
+  // origin, not its body. Any other sudden move is the cat being put back on a screen, where all of it has to be at once.
   function carried(prev, cat, scale, key) {
     const dx = (prev.x - cat.x) / scale * cat.dir, dy = (prev.y - cat.y) / scale, from = { ...prev.pose }, { left, right, top, bottom } = prev.room;
-    if ((key === 'climb') === (prev.key === 'climb') || Math.hypot(dx, dy) > 60) return { from, fromRoom: prev.room };
+    if (((key === 'climb') === (prev.key === 'climb') && prev.key !== 'held') || Math.hypot(dx, dy) > 60) return { from, fromRoom: prev.room };
     for (const k of ['p', 'm', 'c', 'h', 'fn', 'ff', 'hn', 'hf']) { from[`${k}x`] += dx; from[`${k}y`] += dy; }
     return { from, fromRoom: { left: left + dx, right: right + dx, top: top + dy, bottom: bottom + dy } };
   }
@@ -332,7 +369,7 @@ const catMotion = (() => {
     rig.phase += speed * dt / (key === 'climb' ? 20 : key === 'stalk' ? 15 : gaitAt(rig.gait).stride);
     rig.fall = key === 'air' ? Math.max(0, cat.vy / scale) : 0;
     Object.assign(rig, { key, dir: cat.dir, x: cat.x, y: cat.y, swat: cat.swat || 0, vy: cat.vy, since: cat.stateTime });
-    const next = target(cat, scale, rig, false), room = key === 'climb' ? WALL : ROOM, part = ease(rig.mix);
+    const next = target(cat, scale, rig, false), room = roomFor(key), part = ease(rig.mix);
     const blending = rig.mix < 1 && rig.from;
     // The room blends along with the joints, so a body on its way from one place to the other is never cut off by either.
     rig.room = blending ? mix(rig.fromRoom, room, part) : room;
@@ -345,7 +382,7 @@ const catMotion = (() => {
   // What to draw: the animated skeleton if there is one for what the cat is doing now, or else the pose it is heading for.
   // `side` says whether it is mirrored; the headings, yaw and gaze are as seen in that mirror, so a heading of 1 is side on.
   function current(cat, scale, still) {
-    const key = poseKey(cat), room = key === 'climb' ? WALL : ROOM;
+    const key = poseKey(cat), room = roomFor(key);
     if (!still && cat.rig && cat.rig.key === key) {
       const { room, pose, side, front, rear, tail, twist, dir } = cat.rig;
       return { key, room, pose, side, front: front[0] * side, rear: rear[0] * side, tail: tail[0] * side, yaw: (pose.yaw * dir + twist[0]) * side, gaze: pose.gazeX * dir * side };
@@ -353,5 +390,5 @@ const catMotion = (() => {
     const pose = fit(target(cat, scale, null, still), room);
     return { key, room, pose, side: cat.dir, front: 1, rear: 1, tail: 1, yaw: pose.yaw, gaze: pose.gazeX };
   }
-  return { animate, current, clamp, lerp, ease, wave, fract, hash, bump, TAU, ROOM, WALL };
+  return { animate, current, clamp, lerp, ease, wave, fract, hash, bump, TAU, ROOM, WALL, HANG };
 })();

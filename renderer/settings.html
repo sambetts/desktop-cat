@@ -77,6 +77,7 @@ input[type=color]{width:36px;height:28px;padding:0 2px;border:1px solid #b9b2a8;
 <input id="interest" type="range" min="0" max="4" step="1">
 <div class="row"><span>Ignore everything</span><span>Play with everything</span></div>
 <label><input id="nightSleep" type="checkbox"> Sleep at night (23:00–07:00)</label>
+<label><input id="purr" type="checkbox"> Purr out loud when stroked</label>
 <label><input id="launchAtLogin" type="checkbox"> Start at login</label>
 
 <dialog id="builder" aria-labelledby="builderTitle">
@@ -170,14 +171,14 @@ function applySettings(s) {
   for (const input of document.querySelectorAll('input[name=coat]')) input.checked = input.value === s.coat;
   $('interest').value = s.interest; $('lvl').textContent = LEVELS[s.interest];
   $('scale').value = s.scale; $('scaleName').textContent = SIZES[s.scale - 1];
-  $('nightSleep').checked = s.nightSleep; $('launchAtLogin').checked = s.launchAtLogin;
+  $('nightSleep').checked = s.nightSleep; $('launchAtLogin').checked = s.launchAtLogin; $('purr').checked = s.purr;
 }
 window.catApi.onSettings(applySettings);
 window.catApi.getSettings().then((s) => { if (!settings) applySettings(s); });
 
 $('interest').oninput = () => { $('lvl').textContent = LEVELS[$('interest').value]; window.catApi.setSettings({ interest: +$('interest').value }); };
 $('scale').oninput = () => { $('scaleName').textContent = SIZES[$('scale').value - 1]; window.catApi.setSettings({ scale: +$('scale').value }); };
-for (const k of ['nightSleep', 'launchAtLogin']) $(k).onchange = () => window.catApi.setSettings({ [k]: $(k).checked });
+for (const k of ['nightSleep', 'launchAtLogin', 'purr']) $(k).onchange = () => window.catApi.setSettings({ [k]: $(k).checked });
 
 async function exportCat(coat) {
   const result = await window.catApi.exportCat(coat.id);

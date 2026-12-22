@@ -9,6 +9,7 @@ window.catApi.onSettings((s) => {
   settings = s;
   catArt.setCoat(catCoats.find(s.coat, s.customCats));
   catArt.setScale(s.scale ?? 3);
+  if (!s.purr) purr.off();
 });
 function receiveEnvironment(e) {
   if (prevCursor) cursorSpeed = Math.hypot(e.cursor.x - prevCursor.x, e.cursor.y - prevCursor.y);
@@ -37,8 +38,12 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // ---- world ----
 // look: where the cat's attention is, relative to it. watch: prey it can't reach. blink: a slow blink in progress.
-const cat = { x: 300, y: 0, vx: 0, vy: 0, dir: 1, state: 'sit', t: 0, stateTime: 0, dur: 3, onWindow: false, air: false, swat: 0, daring: false, climb: null, route: null,
-  look: null, watch: false, blink: 0, calm: 0, pounce: null, leap: null, pace: 0, rig: null };
+const newCat = () => ({ x: 300, y: 0, vx: 0, vy: 0, dir: 1, state: 'sit', t: 0, stateTime: 0, dur: 3, onWindow: false, air: false, swat: 0, daring: false, climb: null, route: null,
+  look: null, watch: false, blink: 0, calm: 0, pounce: null, leap: null, pace: 0, rig: null });
+const cats = [newCat()];
+let cat = cats[0]; // the cat being thought about: everything a cat does is written as if it were the only one
+function as(one, act) { const before = cat; cat = one; try { return act(); } finally { cat = before; } }
+const behaviours = {}; // what a cat does in each state, by state, for the states that aren't in update() below
 let toys = []; // yarn, bowl, cup, laser
 const surfaceAt = (x, y = cat.y) => {
   const spanning = env.floors.filter((f) => x >= f.x0 && x < f.x1);
@@ -79,9 +84,10 @@ function covered(box, areas) {
 }
 
 function keepCatVisible() {
-  // Climbing or jumping may pass in front of a taskbar; a resting cat stays inside the work areas.
-  const transit = cat.state === 'climb' || cat.air;
+  // Climbing, jumping or being carried may pass in front of a taskbar; a resting cat stays inside the work areas.
+  const transit = cat.state === 'climb' || cat.state === 'held' || cat.air;
   if (covered(catArt.box(cat), env.floors.map(transit ? screenArea : workArea))) return;
+  if (cat.state === 'held') return keepInHand();
   const positions = env.floors.filter((f) => f.x1 - f.x0 >= catArt.padding * 2 && f.y - (f.top ?? 0) >= catArt.height).map((f) => ({
     x: Math.max(Math.ceil(f.x0) + catArt.padding, Math.min(Math.floor(f.x1) - catArt.padding, cat.x)),
     y: Math.max(Math.ceil(f.top ?? 0) + catArt.height, Math.min(f.y, cat.y)),
@@ -216,9 +222,10 @@ function placeCat(point) {
     x: point ? point.x : (home.x0 + home.x1) / 2, y: point ? point.y : home.y, rig: null,
     vx: 0, vy: 0, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, pounce: null, leap: null,
   });
+  dropGrip();
   setState('sit', 5);
 }
-window.catApi.onSummon(placeCat);
+window.catApi.onSummon((point) => placeCat(point));
 
 window.catApi.onToy((kind) => {
   if (kind === 'yarn') {
@@ -308,7 +315,7 @@ function batStep() {
 // that can reach a wiggling cursor may bat at it.
 function maybeBatCursor(dt) {
   const c = env.cursor, s = catArt.scale;
-  const close = c.x >= 0 && Math.hypot(c.x - cat.x, c.y - (cat.y - 20 * s)) < 200 * s / 3;
+  const close = c.x >= 0 && overCat !== cat && Math.hypot(c.x - cat.x, c.y - (cat.y - 20 * s)) < 200 * s / 3; // (over the cat, it's a stroke)
   cat.excite = Math.max(0, Math.min(2, (cat.excite || 0) + (close && cursorSpeed > 4 ? Math.min(cursorSpeed, 40) / 20 : -0.5) * dt));
   cat.batCool = Math.max(0, (cat.batCool || 0) - dt);
   const ready = cat.state === 'sit' || cat.state === 'investigate' || (cat.state === 'chase' && !chaseTarget());
@@ -391,9 +398,15 @@ function moveToward(tx, stop) {
 }
 
 function update(dt) {
+  for (const one of cats) as(one, () => live(dt));
+  updateToys(dt);
+  purr.hum(settings.purr ? Math.max(...cats.map(contentment)) : 0, dt);
+}
+function live(dt) {
   cat.stateTime += dt; cat.t += dt;
   const c = env.cursor, w = winTop(), u = catArt.scale / 3;
   cat.watch = false;
+  feelHand(dt);
   maybeBatCursor(dt);
 
   switch (cat.state) {
@@ -525,16 +538,16 @@ function update(dt) {
       // Wakes when the user returns, if the cat cares, with a stretch and a yawn.
       if (env.idle < 1 && interest() >= 2 && cat.stateTime > 3 && !isNight()) { setState('stretch', 2); }
       break;
-    default: cat.vx = 0;
+    default: if (behaviours[cat.state]) behaviours[cat.state](dt, u); else cat.vx = 0;
   }
 
   if (cat.state === 'climb') climbStep(dt);
+  else if (cat.state === 'held') carryStep(dt);
   else physics(dt, w);
   keepCatVisible();
   lookAround(dt);
 
   cat.swat = Math.max(0, cat.swat - dt);
-  updateToys(dt);
   if (cat.stateTime > cat.dur && !['jump', 'climb', 'ready', 'settle'].includes(cat.state)) { cat.vx = 0; decide(); }
   catArt.animate(cat, dt);
 }
@@ -626,7 +639,8 @@ function fitCanvas() {
   ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
 }
 
-function drawToys() {
+// Everything there is to see, in overlay coordinates.
+function drawToys(ctx) {
   for (const t of toys) {
     if (t.kind === 'yarn') props.yarn(ctx, t, YARN_RADIUS);
     else if (t.kind === 'food' || t.kind === 'bowl') props.meal(ctx, t, catArt.scale, cat.t);
@@ -637,7 +651,10 @@ function drawToys() {
 function draw(dt) {
   fitCanvas();
   ctx.clearRect(0, 0, env.width, env.height);
-  drawToys();
+  scene(ctx, dt);
+}
+function scene(ctx, dt) {
+  drawToys(ctx);
   for (const t of toys) if (t.splat) splats.push(t.splat);
   toys.forEach((t) => delete t.splat);
   for (let i = splats.length - 1; i >= 0; i--) {
@@ -645,37 +662,29 @@ function draw(dt) {
     if (p.life <= 0) splats.splice(i, 1); else props.smash(ctx, p);
   }
   // An eating cat has its muzzle in the bowl: crumbs fly up behind its head, and the front of the bowl hides its chin.
-  const dinner = cat.state === 'eat' && toyOf('food');
-  if (dinner) props.crumbs(ctx, dinner, catArt.scale, cat.t);
-  catArt.draw(ctx, cat);
-  if (dinner) props.meal(ctx, dinner, catArt.scale, cat.t, { front: true });
+  for (const c of [...cats].reverse()) {
+    const dinner = c.state === 'eat' && toyOf('food');
+    if (dinner) props.crumbs(ctx, dinner, catArt.scale, c.t);
+    catArt.draw(ctx, c);
+    if (dinner) props.meal(ctx, dinner, catArt.scale, c.t, { front: true });
+  }
   if (toyOf('laser') && env.cursor.x >= 0) props.laser(ctx, env.cursor.x, env.cursor.y, cat.t);
-}
-
-// ---- right-click menu ----
-// The overlay lets clicks through everywhere except over the cat itself, which can be right-clicked for the menu.
-// While the pointer is over the cat the overlay gets mouse events, so it can tell at once when the pointer leaves.
-let pointer = null, overCat = false;
-addEventListener('mousemove', (e) => { pointer = { x: e.clientX, y: e.clientY, at: performance.now() }; });
-addEventListener('contextmenu', (e) => {
-  e.preventDefault();
-  if (catArt.hit(cat, e.clientX, e.clientY)) window.catApi.showCatMenu();
-});
-function updateHover() {
-  const p = pointer && performance.now() - pointer.at < 100 ? pointer : env.cursor;
-  const over = p.x >= 0 && catArt.hit(cat, p.x, p.y);
-  if (over !== overCat) { overCat = over; window.catApi.setCatHover(over); }
 }
 
 // A resting cat only breathes and blinks, so it needs far fewer frames than a running one; that saves power all day.
 function frameTime() {
-  const playing = toys.some((t) => t.kind !== 'cup' || t.falling) || splats.length || cat.vx || cat.vy || cat.swat || cat.rig?.mix < 1 || cat.rig?.tail[0] !== cat.rig?.dir;
-  return playing ? 0 : cat.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug'].includes(cat.state) ? 1 / 30 : 0;
+  if (toys.some((t) => t.kind !== 'cup' || t.falling) || splats.length) return 0;
+  return Math.min(...cats.map((c) => {
+    if (c.vx || c.vy || c.swat || c.rig?.mix < 1 || c.rig?.tail[0] !== c.rig?.dir) return 0;
+    return c.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug'].includes(c.state) ? 1 / 30 : 0;
+  }));
 }
-let last = performance.now(), undrawn = Infinity;
-(function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+let last = 0, undrawn = Infinity;
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0, now - last) / 1000); last = now;
   update(dt); undrawn += dt;
   if (undrawn >= frameTime() - 0.004) { draw(Math.min(undrawn, 0.05)); undrawn = 0; }
   updateHover(); requestAnimationFrame(loop);
-})(last);
+}
+// Once the rest of what the cat can do has loaded.
+addEventListener('load', () => { last = performance.now(); loop(last); });

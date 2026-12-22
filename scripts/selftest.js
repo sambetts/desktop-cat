@@ -3,12 +3,17 @@ const assert = require('node:assert/strict');
 const { app, BrowserWindow, Menu, Tray, screen, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const activities = require('./selftest-activities.js');
 const multiMonitor = process.argv.includes('--multi-monitor');
+// --part=core, --part=climbing or --part=activities runs just that much of it, so the parts can run side by side.
+const part = process.argv.find((a) => a.startsWith('--part='))?.slice(7), runs = (name) => !part || part === name;
 const mixedDpi = multiMonitor && process.platform === 'win32';
 // Never read or overwrite the real user's settings and custom cats; start every run from defaults.
-const userData = path.join(require('os').tmpdir(), 'desktop-cat-selftest');
+const userData = path.join(require('os').tmpdir(), `desktop-cat-selftest${part ? `-${part}` : ''}`);
 fs.rmSync(path.join(userData, 'settings.json'), { force: true });
 app.setPath('userData', userData);
+const output = process.env.CAT_TEST_OUTPUT_DIR || app.getPath('temp');
+fs.mkdirSync(output, { recursive: true });
 let simulatedDisplays, simulatedCursor, trayMenu, simulatedActiveBounds;
 if (mixedDpi) {
   try {
@@ -108,6 +113,8 @@ function checkSprites(scale = 3) {
     ['Slow blink', { blink: 0.7 }], ['Chattering', { watch: true, t: 0.125, look: { x: 0, y: -400 } }],
     ['Watching', { look: { x: -200, y: -300 } }], ['Trotting', { state: 'walk', vx: 75 * s }], ['Galloping', { state: 'zoom', vx: 170 * s }],
     ['Landing', { state: 'jump', air: true, vy: 200 * s }], ['Turning round', { state: 'settle', stateTime: 0.2 }],
+    ['Stroked', { state: 'petted' }], ['Had enough', { state: 'petted', huff: 1, low: true }], ['Belly rub', { state: 'belly' }], ['Bunny kicks', { state: 'belly', kick: 1 }],
+    ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
     ['Batting', { state: 'bat', paw: { x: 20 * s, y: -10 * s } }], ['Paw raised', { state: 'bat', paw: { x: 18 * s, y: -26 * s } }],
   ];
   const atlas = document.createElement('canvas');
@@ -184,7 +191,7 @@ function checkMotion() {
     }
     // Any behaviour can follow any other, mid-blend, facing either way.
     const states = [{ state: 'walk', vx: 66 }, { state: 'sit' }, { state: 'zoom', vx: 500 }, { state: 'lick' }, { state: 'loaf' }, { state: 'jump', air: true, vy: -500 }, { state: 'sleep' }, { state: 'stretch' },
-      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 },
+      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' },
       { state: 'bat', paw: { x: 20 * s, y: -10 * s } }, { state: 'sit', look: { x: -900, y: -500 } }];
     let seed = 11, blended = 0;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -926,7 +933,7 @@ async function checkCatMenu(overlay) {
       const p = env.cursor, cat0 = { x: Math.round(p.x), y: floorAt(p.x, p.y) };
       placeCat(cat0); cat.dur = 60;
       const box = catArt.box(cat);
-      return { cursor: p, onCat: catArt.hit(cat, p.x, p.y), corner: { x: box.left + 2, y: box.top + 2 }, cornerHit: catArt.hit(cat, box.left + 2, box.top + 2) };
+      return { cursor: p, pixel: 1, onCat: catArt.hit(cat, p.x, p.y), corner: { x: box.left + 2, y: box.top + 2 }, cornerHit: catArt.hit(cat, box.left + 2, box.top + 2) };
     })()`);
     assert.ok(spot.onCat, 'The test cursor must be over the cat');
     assert.equal(spot.cornerHit, false, 'Transparent pixels around the cat are not the cat');
@@ -946,9 +953,25 @@ async function checkCatMenu(overlay) {
     await sleep(200);
     assert.equal(menus.length, 1, 'Right-clicking beside the cat must not open the menu');
 
-    await js('cat.x += 400 * catArt.scale / 3, 0');
+    // Dragging the cat with the left button picks it up; the overlay keeps the mouse until it is let go, then lets go too.
+    const mouse = (type, x, y, extra = {}) => {
+      const area = screen.getPrimaryDisplay().workArea, start = { x: Math.round(area.x + area.width / 2), y: area.y + area.height - 15 }, zoom = spot.pixel;
+      screen.getCursorScreenPoint = () => ({ x: Math.round(start.x + (x - spot.cursor.x) * zoom), y: Math.round(start.y + (y - spot.cursor.y) * zoom) });
+      overlay.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), ...extra });
+    };
+    const held = { button: 'left', modifiers: ['leftButtonDown'] }, { x: gx, y: gy } = spot.cursor;
+    mouse('mouseDown', gx, gy, { button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 12; i++) { mouse('mouseMove', gx + i * 10, gy - i * 20, held); await sleep(16); }
+    await waitFor('the cat to be picked up', () => js("cat.state === 'held'"));
+    await sleep(250);
+    const carried = await js('({ x: cat.x, y: cat.y, dir: cat.dir, s: catArt.scale })');
+    assert.ok(Math.abs(carried.x - carried.dir * 2 * carried.s - (gx + 120)) < 4 && Math.abs(carried.y - 25 * carried.s - (gy - 240)) < 4, `The cat must hang from the pointer (${JSON.stringify(carried)})`);
+    assert.equal(ignoring.at(-1), false, 'The overlay must keep hold of the mouse during a drag');
+    mouse('mouseUp', gx + 120, gy - 240, { button: 'left', clickCount: 1 });
+    await waitFor('the cat to land', () => js(`cat.state !== 'held' && !cat.air && cat.y === floorAt(cat.x) && !grip`));
+    assert.equal(menus.length, 1, 'Dragging the cat must not open the menu');
     await waitFor('the overlay to go back to click-through', () => ignoring.at(-1) === true);
-    console.log('PASS: right-click menu on the cat, click-through everywhere else');
+    console.log('PASS: right-click menu on the cat, picking it up with the mouse, click-through everywhere else');
   } finally {
     overlay.setIgnoreMouseEvents = saved.ignore; Menu.prototype.popup = saved.popup; screen.getCursorScreenPoint = saved.cursor;
     await js(`settings = { ...settings, interest: ${before.interest} }, 0`);
@@ -1014,9 +1037,59 @@ function checkTurning() {
   return { frames, png: atlas.toDataURL('image/png').split(',')[1] };
 }
 
+// What there is to do with the cat (see selftest-activities.js), and the cat sizes to check each at.
+const ACTIVITIES = { touch: [3, 6], purr: [3] };
+async function checkActivities(overlay, stage) {
+  await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  const passed = [];
+  for (const [name, sizes] of Object.entries(ACTIVITIES)) {
+    let frames = 0;
+    // On made-up awkward screens at each size, and on the four-screen layout this test pretends to have.
+    for (const [size, desktop] of [...sizes.map((size) => [size]), ...(multiMonitor ? [[sizes[0], true]] : [])]) {
+      const label = `${name} at ${size}x${desktop ? ' on four screens' : ''}`;
+      stage(label);
+      const result = await overlay.webContents.executeJavaScript(activities.code(name, size, desktop));
+      assert.equal(result.error, undefined, `${label}: ${result.error}`);
+      frames += result.frames || 0;
+      if (result.png) fs.writeFileSync(path.join(output, `cat-${name}${desktop ? '-desktop' : size === sizes[0] ? '' : `-${size}x`}.png`), Buffer.from(result.png, 'base64'));
+    }
+    passed.push(`${name}${frames ? ` (${frames} frames)` : ''}`);
+  }
+  console.log(`PASS: activities: ${passed.join(', ')}`);
+}
+
+// Where the pretend screens are in native pixels, for checking that what is drawn lands on them.
+const physicalScreens = () => mixedDpi ? {
+  origin: { x: -1080, y: -1080 }, scale: 1.5,
+  areas: simulatedDisplays.map((d) => ({
+    ...d.physical, height: d.physical.height - (d.bounds.height - d.workArea.height) * d.scaleFactor,
+  })),
+  screens: simulatedDisplays.map((d) => d.physical),
+} : undefined;
+async function checkClimbs(overlay, stage) {
+  await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  const climbs = [];
+  for (const size of [3, 6]) {
+    stage(`climbing at ${size}x`);
+    const climb = await overlay.webContents.executeJavaScript(atScale(size, checkClimbing));
+    assert.equal(climb.error, undefined, `${size}x climbing: ${climb.error}`);
+    climbs.push(climb);
+  }
+  if (multiMonitor) {
+    // The real four-screen layout: up to the screen above the primary one and back, pixel by pixel.
+    stage('climbing on four screens');
+    const climb = await overlay.webContents.executeJavaScript(atScale(3, checkClimbing, physicalScreens() || { origin: { x: 0, y: 0 }, scale: 1 }));
+    assert.equal(climb.error, undefined, `Desktop climbing: ${climb.error}`);
+    climbs.push(climb);
+  }
+  fs.writeFileSync(path.join(output, 'cat-climbing.png'), Buffer.from(climbs[0].png, 'base64'));
+  if (climbs[2]) fs.writeFileSync(path.join(output, 'cat-climbing-desktop.png'), Buffer.from(climbs[2].png, 'base64'));
+  console.log(`PASS: climbing and leaping between stacked screens and up windows, chattering, stalking, pouncing, patting a ball along, batting at a wiggled cursor, meals, naps, zoomies and slow blinks, ${climbs.map((c) => `${c.frames} frames/${c.checkedPixels} pixels`).join(', ')}`);
+}
+
 app.whenReady().then(async () => {
   let stage = 'overlay startup';
-  const timeout = setTimeout(() => { console.error(`Smoke test timed out during ${stage}`); app.exit(1); }, 120000);
+  const timeout = setTimeout(() => { console.error(`Smoke test timed out during ${stage}`); app.exit(1); }, 240000);
   try {
     const overlay = BrowserWindow.getAllWindows().find((x) => x.isAlwaysOnTop());
     assert.ok(overlay, 'Desktop overlay must exist');
@@ -1051,8 +1124,11 @@ app.whenReady().then(async () => {
         assert.deepEqual(geometry.cursor, { x: 2000, y: 1416 }, 'Cursor must take the same physical-coordinate path as displays');
       }
     }
-    stage = 'sprite checks';
     overlay.webContents.debugger.attach('1.3');
+    if (runs('activities')) await checkActivities(overlay, (label) => { stage = label; });
+    if (runs('climbing')) await checkClimbs(overlay, (label) => { stage = label; });
+    if (!runs('core')) return clearTimeout(timeout), app.exit(0);
+    stage = 'sprite checks';
     await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const sprites = await overlay.webContents.executeJavaScript(atScale(3, checkSprites, 3));
     assert.equal(sprites.error, undefined, sprites.error);
@@ -1104,16 +1180,10 @@ app.whenReady().then(async () => {
     assert.equal(crossing.error, undefined, crossing.error);
     const bigCrossing = await overlay.webContents.executeJavaScript(atScale(6, checkMonitorCrossings));
     assert.equal(bigCrossing.error, undefined, `6x: ${bigCrossing.error}`);
-    let physicalCrossing, projection;
+    let physicalCrossing;
+    const projection = physicalScreens();
     if (mixedDpi) {
       stage = 'mixed-DPI replay';
-      projection = {
-        origin: { x: -1080, y: -1080 }, scale: 1.5,
-        areas: simulatedDisplays.map((d) => ({
-          ...d.physical, height: d.physical.height - (d.bounds.height - d.workArea.height) * d.scaleFactor,
-        })),
-        screens: simulatedDisplays.map((d) => d.physical),
-      };
       physicalCrossing = await overlay.webContents.executeJavaScript(`(() => {
         try { return (${checkMonitorCrossings.toString()})(${JSON.stringify(projection)}); } catch (error) { return { error: error.message }; }
       })()`);
@@ -1121,19 +1191,6 @@ app.whenReady().then(async () => {
       assert.ok(physicalCrossing.frames > 200 && physicalCrossing.checkedPixels > 1000000, 'Mixed-DPI replay must inspect every opaque pixel through all four crossings');
     }
 
-    stage = 'climbing';
-    const climbs = [];
-    for (const size of [3, 6]) {
-      const climb = await overlay.webContents.executeJavaScript(atScale(size, checkClimbing));
-      assert.equal(climb.error, undefined, `${size}x climbing: ${climb.error}`);
-      climbs.push(climb);
-    }
-    if (multiMonitor) {
-      // The real four-screen layout: up to the screen above the primary one and back, pixel by pixel.
-      const climb = await overlay.webContents.executeJavaScript(atScale(3, checkClimbing, projection || { origin: { x: 0, y: 0 }, scale: 1 }));
-      assert.equal(climb.error, undefined, `Desktop climbing: ${climb.error}`);
-      climbs.push(climb);
-    }
     await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     overlay.webContents.debugger.detach();
 
@@ -1141,8 +1198,6 @@ app.whenReady().then(async () => {
     checkCoatFiles();
 
     stage = 'settings and toy IPC';
-    const output = process.env.CAT_TEST_OUTPUT_DIR || app.getPath('temp');
-    fs.mkdirSync(output, { recursive: true });
     await checkGallery(overlay, output);
 
     overlay.webContents.send('toy', 'yarn');
@@ -1172,8 +1227,6 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(output, 'cat-gallery.png'), Buffer.from(gallery.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-meals.png'), Buffer.from(meals.png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-turning.png'), Buffer.from(turning.png, 'base64'));
-    fs.writeFileSync(path.join(output, 'cat-climbing.png'), Buffer.from(climbs[0].png, 'base64'));
-    if (climbs[2]) fs.writeFileSync(path.join(output, 'cat-climbing-desktop.png'), Buffer.from(climbs[2].png, 'base64'));
     fs.writeFileSync(path.join(output, 'cat-shot.png'), (await overlay.webContents.capturePage()).toPNG());
     fs.writeFileSync(path.join(output, 'cat-crossings.png'), Buffer.from((physicalCrossing || crossing).png, 'base64'));
 
@@ -1217,7 +1270,6 @@ app.whenReady().then(async () => {
     }
     console.log(`PASS: ${crossing.frames} fully visible side-screen crossing/perching frames (and ${bigCrossing.frames} at 6x)`);
     if (physicalCrossing) console.log(`PASS: ${physicalCrossing.frames} measured mixed-DPI crossing/perching frames, ${physicalCrossing.checkedPixels} physical pixels checked`);
-    console.log(`PASS: climbing and leaping between stacked screens and up windows, chattering, stalking, pouncing, patting a ball along, batting at a wiggled cursor, meals, naps, zoomies and slow blinks, ${climbs.map((c) => `${c.frames} frames/${c.checkedPixels} pixels`).join(', ')}`);
     console.log(`PASS: ${sprites.poses} animated poses at 1x/3x/6x, ${motion.planted} planted-paw and ${motion.blended} blended and ${turning.frames} turning frames, ${meals.meals} meals, ${gallery.coats} distinct coats, cat files, gallery, builder, import/export, tray, mirroring, reduced motion, desktop edges, display geometry, silent behaviours, toy IPC`);
     console.log('state', JSON.stringify(state));
     console.log('captures', output);

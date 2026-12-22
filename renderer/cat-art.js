@@ -1,7 +1,7 @@
 // What the cat looks like: paints a pose from cat-motion.js in the colours of a coat from coats.js.
 // Everything is drawn in cat units (see cat-motion.js) as smooth shapes, so it is crisp at any size and display scale.
 const catArt = (() => {
-  const { clamp, lerp, ease, wave, fract, hash, TAU, ROOM } = catMotion;
+  const { clamp, lerp, ease, wave, fract, hash, TAU, ROOM, HANG } = catMotion;
   const LINE = 0.5; // outline width
   const RAD = Math.PI / 180;
 
@@ -183,7 +183,8 @@ const catArt = (() => {
   }
 
   // The torso as a coordinate system: u runs from rump (0) to chest (1), v from the spine (-1) to the belly (1).
-  // On the flanks a point also has depth: `flank` 1 is the near side and -1 the far one.
+  // On the flanks a point also has depth: `flank` 1 is the near side and -1 the far one. When the cat rolls over, its coat goes
+  // round with it: whatever ends up on the far side waits at the edge, out of sight.
   function torso(p, view) {
     const kx = 2 * p.mx - (p.px + p.cx) / 2, ky = 2 * p.my - (p.py + p.cy) / 2, breath = p.breath;
     const radius = (u) => p.pr * (1 - u) * (1 - 2 * u) + 4 * (p.mr + breath) * u * (1 - u) + (p.cr + breath * 0.6) * u * (2 * u - 1);
@@ -192,9 +193,15 @@ const catArt = (() => {
       const tx = 2 * v * (kx - p.px) + 2 * u * (p.cx - kx), ty = 2 * v * (ky - p.py) + 2 * u * (p.cy - ky), d = Math.hypot(tx, ty) || 1;
       return { x, y, tx: tx / d, ty: ty / d };
     };
-    const at = (u, v, flank = 1) => {
+    const roll = p.roll * RAD;
+    const rolled = (v, flank) => {
+      const a = (flank < 0 ? Math.PI - Math.asin(clamp(v, -1, 1)) : Math.asin(clamp(v, -1, 1))) - roll;
+      return Math.abs(a) > Math.PI / 2 ? [Math.sign(a) * 1.15, 0] : [Math.sin(a) * Math.max(1, Math.abs(v)), Math.cos(a)];
+    };
+    const at = (u, v, flank = 1, upright = false) => {
+      let z = flank * Math.sqrt(Math.max(0, 1 - v * v)); if (roll && !upright) [v, z] = rolled(v, flank);
       const s = spine(u), r = radius(u), x = s.x - s.ty * r * v, y = s.y + s.tx * r * v;
-      return view.still ? [x, y] : view.at(x, y, flank * r * Math.sqrt(Math.max(0, 1 - v * v)), view.part(u));
+      return view.still ? [x, y] : view.at(x, y, z * r, view.part(u));
     };
     const bones = Array.from({ length: 13 }, (_, i) => { const s = spine(i / 12); return [...view.at(s.x, s.y, 0, view.part(i / 12)), radius(i / 12)]; });
     const s = spine(0.96), nape = radius(0.96) * -0.12, neck = [[...view.at(s.x - s.ty * nape, s.y + s.tx * nape, 0, view.front), p.cr * 0.84], [...view.at(p.hx - 1.4, p.hy + 2.6, 0, view.head), 4.7]];
@@ -326,17 +333,19 @@ const catArt = (() => {
     inside(ctx, shape, () => {
       // Chest and belly, with a ragged edge where the fur changes colour.
       const bib = new Path2D();
-      limb([[...body.at(0.24, 0.98), 0.9], [...body.at(0.5, 0.92), 1.6], [...body.at(0.75, 0.95), 2], [...body.at(1, 1), 2.7], [...body.at(1.12, 0.72), 2.6]], 0, bib);
-      for (let i = 0; i < 9; i++) {
-        const u = 0.4 + i * 0.075, depth = lerp(0.62, 0.56, ease(i / 8));
-        polygon(bib, [body.at(u - 0.045, depth + 0.32), body.at(u - 0.03, depth - 0.13), body.at(u + 0.05, depth + 0.3)]);
+      const over = Math.sin(clamp(p.roll, 0, 180) * RAD); // how much of the belly is on show
+      limb([[...body.at(0.24, 0.98), 0.9 + over * 2.6], [...body.at(0.5, 0.92), 1.6 + over * 2.2], [...body.at(0.75, 0.95), 2 + over * 1.8], [...body.at(1, 1), 2.7 + over], [...body.at(1.12, 0.72), 2.6]], 0, bib);
+      for (const flank of over > 0.02 ? [1, -1] : [1]) for (let i = over > 0.02 ? -4 : 0; i < 9; i++) {
+        const u = 0.4 + i * 0.075, depth = lerp(0.62, 0.56, ease(clamp(i / 8, 0, 1)));
+        polygon(bib, [body.at(u - 0.045, depth + 0.32, flank), body.at(u - 0.03, depth - 0.13, flank), body.at(u + 0.05, depth + 0.3, flank)]);
       }
+      if (over > 0.02) { const us = [0.16, 0.3, 0.45, 0.6, 0.75, 0.9, 1.05]; polygon(bib, [...us.map((u) => body.at(u, 0.72, 1)), ...us.reverse().map((u) => body.at(u, 0.72, -1))]); }
       fill(ctx, bib, tone.belly);
       const shine = new Path2D(); // light along the back
-      for (let i = 0; i <= 10; i++) { const [x, y] = body.at(0.02 + i * 0.09, -0.74); if (i) shine.lineTo(x, y); else shine.moveTo(x, y); }
+      for (let i = 0; i <= 10; i++) { const [x, y] = body.at(0.02 + i * 0.09, -0.74, 1, true); if (i) shine.lineTo(x, y); else shine.moveTo(x, y); }
       stroke(ctx, shine, alpha(tone.light, 0.5), 1.3);
       // The far flank only comes into sight as the cat faces you.
-      const [, sin] = view.front, round = clamp(sin * 4 - 3, 0, 1);
+      const [, sin] = view.front, round = Math.max(clamp(sin * 4 - 3, 0, 1), over);
       for (const [flank, seen] of [[-1, round], [1, 1]]) if (seen > 0) {
         ctx.save(); ctx.globalAlpha *= seen; bodyMarkings(ctx, body, c, flank); furStrokes(ctx, body, tone, flank); ctx.restore();
       }
@@ -542,6 +551,7 @@ const catArt = (() => {
       drawLeg(ctx, legs.fn, c, 0);
     }
     if (extras && key === 'sleep') drawZs(ctx, t, side, c);
+    if (extras && ['petted', 'cosy', 'belly'].includes(key) && !(cat.huff > 0.3 || cat.kick > 0)) drawHearts(ctx, t, Math.min(1, (cat.stateTime ?? 1) * 2 + (key === 'belly')));
     ctx.restore();
   }
   // Zs drift up from a sleeping cat, growing and fading. They read the right way round whichever way it faces.
@@ -554,13 +564,23 @@ const catArt = (() => {
     }
   }
 
-  // The cat's screen rectangle; a climbing cat is narrower and taller, hugging its wall.
+  // Hearts float up from a cat that is enjoying a fuss.
+  function drawHearts(ctx, t, shown) {
+    const heart = new Path2D(); heart.moveTo(0, 1.5); heart.bezierCurveTo(-2.6, -0.3, -1.4, -2, 0, -0.8); heart.bezierCurveTo(1.4, -2, 2.6, -0.3, 0, 1.5); heart.closePath();
+    for (let i = 0; i < 3; i++) {
+      const life = fract(t / 2.6 + i / 3), s = lerp(0.5, 1.25, ease(life)), n = Math.floor(t / 2.6 + i / 3) * 3 + i;
+      ctx.save(); ctx.translate((hash(n) < 0.5 ? -1 : 1) * (15 + 7 * hash(n + 5)) + wave(life * 1.3) * 1.2, -17 - life * 17); ctx.scale(s, s); ctx.rotate(wave(life + i * 0.3) * 0.2); ctx.globalAlpha = shown * Math.min(1, life * 5, (1 - life) * 2.2);
+      stroke(ctx, heart, '#7d2340', 1.1); fill(ctx, heart, '#f2688a'); ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.ellipse(-0.75, -0.65, 0.34, 0.24, -0.6, 0, TAU); ctx.fill(); ctx.restore();
+    }
+  }
+
+  // The cat's screen rectangle; a climbing cat is narrower and taller, hugging its wall, and one that is picked up hangs lower.
   function box(cat, scale = size) {
     const x = Math.round(cat.x), y = Math.round(cat.y);
     if (cat.state === 'climb') {
       return { left: cat.dir > 0 ? x - 34 * scale : x, right: cat.dir > 0 ? x : x + 34 * scale, top: y - 51 * scale, bottom: y };
     }
-    return { left: x - 28 * scale, right: x + 28 * scale, top: y - 38 * scale, bottom: y };
+    return { left: x - 28 * scale, right: x + 28 * scale, top: y - 38 * scale, bottom: cat.state === 'held' ? y + HANG.bottom * scale : y };
   }
 
   // Whether the cat is drawn at (x, y). Only that pixel is drawn, into a 1×1 canvas.
