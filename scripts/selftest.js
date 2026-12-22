@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const activities = require('./selftest-activities.js');
 const multiMonitor = process.argv.includes('--multi-monitor');
-// --part=core, --part=climbing or --part=activities runs just that much of it, so the parts can run side by side.
+// --part=core, climbing, activities or company runs just that much of it, so the parts can run side by side.
 const part = process.argv.find((a) => a.startsWith('--part='))?.slice(7), runs = (name) => !part || part === name;
 const mixedDpi = multiMonitor && process.platform === 'win32';
 // Never read or overwrite the real user's settings and custom cats; start every run from defaults.
@@ -114,7 +114,7 @@ function checkSprites(scale = 3) {
     ['Watching', { look: { x: -200, y: -300 } }], ['Trotting', { state: 'walk', vx: 75 * s }], ['Galloping', { state: 'zoom', vx: 170 * s }],
     ['Landing', { state: 'jump', air: true, vy: 200 * s }], ['Turning round', { state: 'settle', stateTime: 0.2 }],
     ['Stroked', { state: 'petted' }], ['Had enough', { state: 'petted', huff: 1, low: true }], ['Belly rub', { state: 'belly' }], ['Bunny kicks', { state: 'belly', kick: 1 }],
-    ['Sniffing', { state: 'sniff' }], ['On its nose', { state: 'nosed', dur: 60, stateTime: 1 }], ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
+    ['Sniffing', { state: 'sniff' }], ['Finding a present', { state: 'find' }], ['On its nose', { state: 'nosed', dur: 60, stateTime: 1 }], ['Picked up', { state: 'held', stateTime: 0.2, y: 40 * s }], ['Swinging', { state: 'held', stateTime: 4, swing: 0.4, y: 40 * s }],
     ['Batting', { state: 'bat', paw: { x: 20 * s, y: -10 * s } }], ['Paw raised', { state: 'bat', paw: { x: 18 * s, y: -26 * s } }],
   ];
   const atlas = document.createElement('canvas');
@@ -191,7 +191,7 @@ function checkMotion() {
     }
     // Any behaviour can follow any other, mid-blend, facing either way.
     const states = [{ state: 'walk', vx: 66 }, { state: 'sit' }, { state: 'zoom', vx: 500 }, { state: 'lick' }, { state: 'loaf' }, { state: 'jump', air: true, vy: -500 }, { state: 'sleep' }, { state: 'stretch' },
-      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' }, { state: 'nosed', dur: 1.2 }, { state: 'sniff' }, { state: 'box', inBox: { x: 1500, y: 900 } },
+      { state: 'jump', air: true, vy: 500 }, { state: 'eat' }, { state: 'stalk', vx: 30 }, { state: 'ready' }, { state: 'settle' }, { state: 'settle', stateTime: 2 }, { state: 'smug' }, { state: 'sit', swat: 0.4 }, { state: 'petted' }, { state: 'belly' }, { state: 'held' }, { state: 'nosed', dur: 1.2 }, { state: 'sniff' }, { state: 'find' }, { state: 'box', inBox: { x: 1500, y: 900 } },
       { state: 'bat', paw: { x: 20 * s, y: -10 * s } }, { state: 'sit', look: { x: -900, y: -500 } }];
     let seed = 11, blended = 0;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -826,11 +826,15 @@ async function checkGallery(overlay, output) {
     await fill({ scale: 5 });
     await waitFor('a bigger cat', () => cat('catArt.scale === 5 && catArt.padding === 140'));
     assert.equal(await js("document.getElementById('scaleName').textContent"), 'Huge');
-    await js("window.catApi.setSettings({ scale: 99, coat: 'nope', interest: 'x', nightSleep: 'yes', customCats: [{ id: 'custom-x' }], evil: 1 })");
+    await js("window.catApi.setSettings({ scale: 99, coat: 'nope', interest: 'x', breakMinutes: 7, nightSleep: 'yes', customCats: [{ id: 'custom-x' }], evil: 1 })");
     await sleep(150);
     const unchanged = await js('window.catApi.getSettings()');
-    assert.deepEqual([unchanged.scale, unchanged.coat, unchanged.interest, unchanged.nightSleep, unchanged.customCats, unchanged.evil],
-      [5, 'midnight', 2, true, [], undefined], 'Invalid settings must be ignored');
+    assert.deepEqual([unchanged.scale, unchanged.coat, unchanged.interest, unchanged.nightSleep, unchanged.breakMinutes, unchanged.customCats, unchanged.evil],
+      [5, 'midnight', 2, true, 0, [], undefined], 'Invalid settings must be ignored');
+    await fill({ breakMinutes: 45 });
+    await waitFor('break reminders', () => cat('settings.breakMinutes === 45'));
+    await fill({ breakMinutes: 0 });
+    await waitFor('no more break reminders', () => cat('settings.breakMinutes === 0'));
 
     await click('#build');
     assert.equal(await js("document.getElementById('builder').open"), true);
@@ -949,6 +953,8 @@ async function checkCatMenu(overlay) {
     for (const label of ['Size', 'Interest level', 'Toss a yarn ball', 'Laser pointer (20s)', 'Put out or clear away the box', 'Let out a butterfly', 'Fill food bowl', 'Settings…', 'Quit']) {
       assert.ok(labels.includes(label), `The cat menu must include ${label}`);
     }
+    const today = new Date(), christmas = today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 6);
+    assert.equal(labels.includes('Toss a bauble'), christmas, 'Baubles are for December and the first days of January');
     rightClick(spot.corner);
     await sleep(200);
     assert.equal(menus.length, 1, 'Right-clicking beside the cat must not open the menu');
@@ -1038,11 +1044,11 @@ function checkTurning() {
 }
 
 // What there is to do with the cat (see selftest-activities.js), and the cat sizes to check each at.
-const ACTIVITIES = { touch: [3, 6], purr: [3], box: [3, 6], butterfly: [3, 6] };
-async function checkActivities(overlay, stage) {
+const ACTIVITIES = { touch: [3, 6], purr: [3], box: [3, 6], butterfly: [3, 6] }, COMPANY = { breaks: [3, 6], presents: [3, 6] };
+async function checkActivities(overlay, stage, all) {
   await overlay.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const passed = [];
-  for (const [name, sizes] of Object.entries(ACTIVITIES)) {
+  for (const [name, sizes] of Object.entries(all)) {
     let frames = 0;
     // On made-up awkward screens at each size, and on the four-screen layout this test pretends to have.
     for (const [size, desktop] of [...sizes.map((size) => [size]), ...(multiMonitor ? [[sizes[0], true]] : [])]) {
@@ -1125,7 +1131,8 @@ app.whenReady().then(async () => {
       }
     }
     overlay.webContents.debugger.attach('1.3');
-    if (runs('activities')) await checkActivities(overlay, (label) => { stage = label; });
+    if (runs('activities')) await checkActivities(overlay, (label) => { stage = label; }, ACTIVITIES);
+    if (runs('company')) await checkActivities(overlay, (label) => { stage = label; }, COMPANY);
     if (runs('climbing')) await checkClimbs(overlay, (label) => { stage = label; });
     if (!runs('core')) return clearTimeout(timeout), app.exit(0);
     stage = 'sprite checks';

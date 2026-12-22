@@ -71,6 +71,8 @@ const catMotion = (() => {
   });
   // Having a sniff, nose out, ready to jump back.
   const sniff = pose(stand, { px: -10, py: -13.4, cx: 4.8, cy: -12.6, hx: 14.6, hy: -18.4, tilt: 4, hnx: -12, hfx: -9.4, t0: -176, t1: -158, t2: -140, t3: -88, tw: 6, yaw: 0.6, pitch: 0.16, pupil: 0.8, ear: -0.08 });
+  // Nose right down to the floor: finding something, or putting it down.
+  const nuzzle = pose(sniff, { cy: -11.6, hx: 15.6, hy: -13.6, pitch: 0.3, tilt: 8, yaw: 0.5 });
   // In a cardboard box, front paws hooked over the edge: sitting up, and ducked down with only its eyes and ears showing.
   const box = pose(stand, {
     px: -5.4, py: -7.6, pr: 6.2, mx: -3.4, my: -11.4, mr: 5.8, cx: 0.4, cy: -14, cr: 5.4, hx: 3, hy: -23.6, fnx: 5.4, fny: -12.4, fna: 10, ffx: 9.8, ffy: -12.8, ffa: 10,
@@ -149,14 +151,15 @@ const catMotion = (() => {
     if (['sniff', 'sleep', 'loaf', 'stretch', 'eat', 'stalk', 'ready', 'belly'].includes(cat.state)) return cat.state;
     if (cat.state === 'petted') return cat.low ? 'cosy' : 'petted';
     if (cat.state === 'creep') return 'stalk';
+    if (cat.state === 'find' || cat.state === 'give') return 'nuzzle';
     if (cat.state === 'nosed') return 'nosed';
     if (Math.abs(cat.vx) > 1) return 'go';
     if (cat.state === 'settle') return (cat.stateTime || 0) > 1.9 ? 'knead' : 'settle';
     if (cat.state === 'lick' || cat.state === 'bat') return cat.state;
     return 'sit';
   }
-  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf, sniff, box, nosed: sit };
-  const BLEND = { sniff: 0.3, box: 0.3, held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
+  const REST = { sit, loaf, sleep, eat, stretch, stalk, ready, settle, knead, climb, go: stand, lick: sit, bat: sit, held, belly, petted: sit, cosy: loaf, sniff, nuzzle, box, nosed: sit };
+  const BLEND = { sniff: 0.3, nuzzle: 0.3, box: 0.3, held: 0.24, belly: 0.5, petted: 0.35, cosy: 0.35, air: 0.12, go: 0.22, sleep: 0.55, loaf: 0.45, stretch: 0.4, eat: 0.35, climb: 0.2, ready: 0.18, settle: 0.2, knead: 0.4 };
 
   // The pose for this moment. `still` (reduced motion) stops the clock and the footwork.
   function target(cat, scale, rig, still) {
@@ -202,6 +205,9 @@ const catMotion = (() => {
       if (low > 0.5) p.t3 += flick(2.4, 40);
       if (fuss) { p.lid = 1; p.smile = 1; p.pitch -= 0.1; p.tilt += still ? 0 : wave(t * 0.55) * 4; }
       if (!still && !asleep) p.hy += wave(t * 0.4) * 0.25;
+    } else if (key === 'nuzzle') {
+      const root = still || cat.state === 'give' ? 0 : wave(t * 1.7);
+      p.hx += root * 0.9; p.hy += Math.abs(root) * 0.5; p.tilt += root * 4;
     } else if (key === 'sniff') {
       const snuff = still ? 0 : Math.max(0, wave(t * 2.6)) * (fract(t / 1.6) < 0.7 ? 1 : 0), lean = still ? 0 : wave(t * 0.45);
       p.hx += lean * 1.1; p.hy += lean * 0.7 + snuff * 0.35; p.cx += lean * 0.4; p.pitch -= snuff * 0.07;
@@ -376,7 +382,8 @@ const catMotion = (() => {
       let last = prev;
       if (key === 'climb') Object.assign(rig, settled(cat.dir));
       else {
-        for (const part in HEADINGS) { const [at, v] = eased(prev[part], cat.dir, HEADINGS[part], dt); rig[part] = [clamp(at, -1, 1), v]; }
+        const heading = cat.dir * (1 - 0.8 * (cat.toYou || 0));
+        for (const part in HEADINGS) { const [at, v] = eased(prev[part], heading, HEADINGS[part], dt); rig[part] = [clamp(at, -1, 1), v]; }
         rig.twist = eased(prev.twist, 0, LOOKING, dt);
         rig.side = rig.front[0] > 0 ? 1 : rig.front[0] < 0 ? -1 : prev.side;
         rig.phase += Math.abs(rig.front[0] - prev.front[0]) * 0.3; // its feet shuffle round under it

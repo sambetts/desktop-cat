@@ -9,7 +9,9 @@ try { getActiveWindow = require('active-win'); } catch { /* optional: perching d
 
 const LEVELS = ['Ignore everything', 'Aloof', 'Curious', 'Playful', 'Play with everything'];
 const SIZES = ['Tiny', 'Small', 'Normal', 'Large', 'Huge', 'Giant']; // whole-pixel sprite scales 1–6
-const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, purr: false, coat: 'tabby', scale: 3, customCats: [] };
+const DEFAULTS = { interest: 2, nightSleep: true, launchAtLogin: false, purr: false, breakMinutes: 0, coat: 'tabby', scale: 3, customCats: [] };
+const BREAKS = [0, 30, 45, 60, 90]; // minutes of work before the cat suggests a break; 0 for never
+const festive = (day = new Date()) => day.getMonth() === 11 || (day.getMonth() === 0 && day.getDate() <= 6);
 const CAT_FILES = [{ name: 'Desktop Cat', extensions: ['json'] }];
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = { ...DEFAULTS };
@@ -22,6 +24,7 @@ function cleanSettings(patch, customCats) {
   if (!patch || typeof patch !== 'object') return clean;
   if (Number.isInteger(patch.interest) && patch.interest >= 0 && patch.interest < LEVELS.length) clean.interest = patch.interest;
   if (Number.isInteger(patch.scale) && patch.scale >= 1 && patch.scale <= SIZES.length) clean.scale = patch.scale;
+  if (BREAKS.includes(patch.breakMinutes)) clean.breakMinutes = patch.breakMinutes;
   for (const key of ['nightSleep', 'launchAtLogin', 'purr']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
   if (typeof patch.coat === 'string' && catExists(patch.coat, customCats)) clean.coat = patch.coat;
   return clean;
@@ -161,6 +164,7 @@ function menuTemplate({ summon = true } = {}) {
     ...LEVELS.map((label, i) => ({ label, type: 'radio', checked: settings.interest === i, click: () => applySettings({ interest: i }) })),
     { type: 'separator' },
     { label: 'Toss a yarn ball', click: () => win.webContents.send('toy', 'yarn') },
+    ...(festive() ? [{ label: 'Toss a bauble', click: () => win.webContents.send('toy', 'bauble') }] : []),
     { label: 'Laser pointer (20s)', click: () => win.webContents.send('toy', 'laser') },
     { label: 'Let out a butterfly', click: () => win.webContents.send('toy', 'butterfly') },
     { label: 'Fill food bowl', click: () => win.webContents.send('toy', 'food') },
@@ -170,7 +174,8 @@ function menuTemplate({ summon = true } = {}) {
     { label: 'Quit', role: 'quit' },
   ];
 }
-function buildMenu() { tray.setContextMenu(Menu.buildFromTemplate(menuTemplate())); }
+let decorated; // whether the tray menu has the Christmas toys in it
+function buildMenu() { decorated = festive(); tray.setContextMenu(Menu.buildFromTemplate(menuTemplate())); }
 
 // The overlay is click-through except while the pointer is over the cat, so the cat can be right-clicked.
 function registerOverlayIpc() {
@@ -231,6 +236,7 @@ app.whenReady().then(() => {
     const still = prevCursor && prevCursor.x === p.x && prevCursor.y === p.y;
     if (idle < prevIdle && still) lastTyping = Date.now();
     prevIdle = idle; prevCursor = p;
+    if (decorated !== festive()) buildMenu();
     const primary = screen.getPrimaryDisplay().id;
     const floors = screen.getAllDisplays().map((d) => {
       const a = space.rect(d.workArea), b = space.rect(d.bounds);

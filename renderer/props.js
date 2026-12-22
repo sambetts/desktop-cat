@@ -228,6 +228,56 @@ const props = (() => {
     fill(ctx, ball, glow(ctx, -r * 0.35, -r * 0.42, r * 1.7, [[0, 'rgba(255,235,230,0.5)'], [0.3, 'rgba(255,200,200,0.08)'], [0.62, 'rgba(70,0,30,0.08)'], [1, 'rgba(60,0,30,0.55)']]));
     ctx.restore();
   }
+  // A Christmas bauble. It behaves just like the yarn ball, down to the rolling.
+  function bauble(ctx, b, radius) {
+    const r = radius, roll = reducedMotion.matches ? 0 : (b.roll || 0);
+    ctx.save(); ctx.translate(b.x, b.y); ctx.lineCap = ctx.lineJoin = 'round';
+    if (b.vy === 0) shadow(ctx, r * 1.1, 0.42);
+    ctx.translate(0, -r); ctx.rotate(roll);
+    const cap = path((p) => { p.moveTo(-r * 0.26, -r * 0.84); p.lineTo(-r * 0.22, -r * 1.12); p.lineTo(r * 0.22, -r * 1.12); p.lineTo(r * 0.26, -r * 0.84); p.closePath(); }), ring = path((p) => p.arc(0, -r * 1.24, r * 0.15, 0, TAU));
+    stroke(ctx, ring, '#6b4a12', 2.6); stroke(ctx, ring, '#f5d36b', 1.2);
+    stroke(ctx, cap, '#6b4a12', 1.6); fill(ctx, cap, blend(ctx, -r * 0.26, 0, r * 0.26, 0, '#fff0b0', '#e2b23c', '#a87718'));
+    const ball = oval(0, 0, r - 0.8, r - 0.8);
+    stroke(ctx, ball, '#0d3b2c', 1.6); fill(ctx, ball, '#1f8f63');
+    ctx.save(); ctx.clip(ball);
+    fill(ctx, path((p) => p.rect(-r, -r * 0.3, r * 2, r * 0.6)), '#d2263c');
+    for (const y of [-r * 0.3, r * 0.3]) stroke(ctx, path((p) => { p.moveTo(-r, y); p.lineTo(r, y); }), '#f5d36b', r * 0.1);
+    for (let i = -2; i <= 2; i++) fill(ctx, path((p) => { for (let k = 0; k < 10; k++) { const a = k * TAU / 10, l = r * (k % 2 ? 0.08 : 0.19); p[k ? 'lineTo' : 'moveTo'](i * r * 0.48 + Math.sin(a) * l, -Math.cos(a) * l); } p.closePath(); }), '#ffe9a3');
+    ctx.restore(); ctx.rotate(-roll); // the light stays where it is
+    fill(ctx, ball, glow(ctx, -r * 0.35, -r * 0.42, r * 1.7, [[0, 'rgba(255,255,255,0.5)'], [0.28, 'rgba(255,255,255,0.08)'], [0.62, 'rgba(0,30,30,0.08)'], [1, 'rgba(0,20,30,0.6)']]));
+    ctx.save(); ctx.rotate(-0.7); fill(ctx, oval(0, -r * 0.62, r * 0.26, r * 0.13), 'rgba(255,255,255,0.85)'); ctx.restore();
+    ctx.restore();
+  }
+
+  // A felt mouse with a string tail, lying at (x, y) or, with `swing`, hanging by its middle from (x, y).
+  const MICE = [['#aab2c4', '#7f8799', '#454b5c'], ['#d9b48f', '#b58a62', '#5f432c'], ['#b9a5dc', '#8f79b8', '#4b3b6b']];
+  const rump = path((p) => { p.moveTo(-3.7, -0.2); p.bezierCurveTo(-4.6, -3.9, -0.6, -4.9, 1.7, -3.2); p.quadraticCurveTo(3.4, -2.2, 4.9, -0.7); p.quadraticCurveTo(4.6, 0, 3.4, 0); p.lineTo(-3, 0); p.closePath(); });
+  function mouse(ctx, m, scale) {
+    const [main, shade, dark] = MICE[m.look], held = m.swing !== undefined, sway = held && !reducedMotion.matches ? Math.sin(m.swing * 7) : 0;
+    ctx.save(); ctx.translate(m.x, m.y); ctx.scale(scale * m.dir, scale); ctx.lineCap = ctx.lineJoin = 'round'; ctx.globalAlpha *= clamp(m.life, 0, 1);
+    if (held) { const pop = clamp((m.age ?? 1) / 0.2, 0, 1); ctx.scale(pop, pop); ctx.rotate(0.12 + sway * 0.06); ctx.translate(-0.4, 2.4); } else if (!m.vy) shadow(ctx, 5.4, 0.42);
+    const string = path((p) => { p.moveTo(-3.5, -1.2); if (held) p.bezierCurveTo(-5.4, -1.4, -6 + sway * 0.4, 1, -5.4 + sway, 3.6); else p.bezierCurveTo(-5.4, -0.2, -6, -2.6, -8, -0.6); });
+    stroke(ctx, string, dark, 1.3); stroke(ctx, string, '#f2a0ab', 0.7);
+    stroke(ctx, rump, dark, 1.1); fill(ctx, rump, blend(ctx, 0, -4.4, 0, 0, main, main, shade));
+    stroke(ctx, path((p) => { p.moveTo(-2.6, -0.9); p.quadraticCurveTo(0.4, -1.6, 3.6, -0.8); }), dark, 0.22);
+    for (const [x, y] of [[2.1, -3.2], [0.8, -3.5]]) { const ear = oval(x, y, 1.05, 1.25); stroke(ctx, ear, dark, 0.8); fill(ctx, ear, main); fill(ctx, oval(x + 0.1, y + 0.1, 0.58, 0.75), '#f2a0ab'); }
+    fill(ctx, oval(3.1, -1.7, 0.42, 0.46), '#1d1826'); fill(ctx, oval(3.24, -1.86, 0.14, 0.14), '#ffffff'); fill(ctx, oval(4.8, -0.75, 0.42, 0.38), '#e77c8c');
+    for (const y of [-1.4, -0.6]) stroke(ctx, path((p) => { p.moveTo(4, -0.9); p.lineTo(5.6, y - 0.4); }), dark, 0.18);
+    ctx.restore();
+  }
+
+  // Something the cat has to say, in a bubble whose tail points at (x, y), kept inside the screen.
+  function bubble(ctx, text, x, y, shown, area) {
+    ctx.save(); ctx.font = '600 15px "Segoe UI", system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    const w = Math.ceil(ctx.measureText(text).width) + 30, h = 36, tail = 11, gap = 8;
+    const left = Math.max(area.x0 + gap, Math.min(area.x1 - gap - w, x - w / 2)), top = Math.max(area.top + gap, y - tail - h), tip = clamp(x, left + 22, left + w - 22), bottom = top + h;
+    const pop = reducedMotion.matches ? 1 : 0.85 + 0.15 * shown;
+    ctx.globalAlpha = shown; ctx.translate(tip, bottom + tail); ctx.scale(pop, pop); ctx.translate(-tip, -bottom - tail);
+    const shape = path((p) => { p.roundRect(left, top, w, h, 14); }), point = path((p) => { p.moveTo(tip - 9, bottom - 1); p.quadraticCurveTo(tip - 2, bottom + 4, tip, bottom + tail); p.quadraticCurveTo(tip + 5, bottom + 4, tip + 9, bottom - 1); });
+    ctx.shadowColor = 'rgba(20,14,30,0.35)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2; fill(ctx, shape, '#fffdf8'); ctx.shadowColor = 'transparent';
+    stroke(ctx, shape, LINE, 2); stroke(ctx, point, LINE, 2); fill(ctx, shape, '#fffdf8'); fill(ctx, point, '#fffdf8');
+    ctx.fillStyle = '#2b2233'; ctx.fillText(text, left + w / 2, top + h / 2 + 1); ctx.restore();
+  }
   function cup(ctx, c) {
     ctx.save(); ctx.translate(c.x, c.y); ctx.lineJoin = 'round';
     if (!c.falling) shadow(ctx, 12, 0.38);
@@ -314,5 +364,5 @@ const props = (() => {
     ctx.fillStyle = glow(ctx, x, y, r, [[0, 'rgba(255,255,255,1)'], [0.14, 'rgba(255,190,190,1)'], [0.3, 'rgba(255,24,40,0.95)'], [0.5, 'rgba(255,0,30,0.4)'], [1, 'rgba(255,0,30,0)']]);
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  return { MENU, BOWL, BOX, WINGS, box, butterfly, meal, crumbs, yarn, cup, smash, laser };
+  return { MENU, BOWL, BOX, WINGS, MICE, bauble, mouse, bubble, box, butterfly, meal, crumbs, yarn, cup, smash, laser };
 })();

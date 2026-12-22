@@ -80,7 +80,7 @@ function dropGrip() { if (grip?.cat === cat) grip = null; }
 // ---- stroking ----
 // Stroke the cat and it leans into the hand with its eyes shut; keep going and it may roll over for a belly rub. Go on too
 // long and its ears go back and its tail lashes, and then you get a gentle swat, or your hand hugged and kicked.
-const FUSSABLE = new Set(['box', 'sit', 'loaf', 'lick', 'smug', 'stretch', 'sleep', 'walk', 'investigate', 'explore', 'settle']);
+const FUSSABLE = new Set(['box', 'remind', 'sit', 'loaf', 'lick', 'smug', 'stretch', 'sleep', 'walk', 'investigate', 'explore', 'settle']);
 const enjoying = (c = cat) => c.state === 'petted' || c.state === 'belly';
 function feelHand(dt) {
   const p = hand(), last = cat.hand, s = catArt.scale;
@@ -105,6 +105,7 @@ function enjoyFuss(dt) {
   cat.huff = Math.max(0, Math.min(1, (cat.bliss - cat.patience + 1.8) / 1)); // fair warning
   if (cat.unstroked < 1.6) return true;
   cat.blink = 1.4; // "thank you"
+  if (cat.bliss > 4) grateful();
   setState(cat.low ? 'loaf' : 'sit', rand(4, 8));
   return false;
 }
@@ -121,6 +122,7 @@ behaviours.belly = (dt) => {
 };
 // A click, rather than a drag: a pat on the head.
 function pat() {
+  if (reminder?.who === cat && !reminder.over) { endReminder(true); cat.blink = 1.4; return setState('sit', rand(4, 8)); }
   if (!interest() || cat.air) return;
   if (cat.state === 'sleep') setState('stretch', 2);
   else if (FUSSABLE.has(cat.state) && cat.blink <= 0) cat.blink = 1.4;

@@ -16,7 +16,7 @@ function spotNearby(half) {
 const canReach = (t) => { const from = surfaceAt(cat.x, cat.y), to = surfaceAt(t.x, t.y); return from === to || !!nextHop(from, to, t.x); };
 // After the screens change, things left lying about go back on a floor.
 function settleToys() {
-  for (const t of toys) if (t.kind === 'box') {
+  for (const t of toys) if (t.kind === 'box' || t.kind === 'mouse') {
     const f = surfaceAt(t.x, t.y); t.x = Math.round(Math.max(f.x0 + catArt.padding, Math.min(f.x1 - catArt.padding, t.x))); t.y = f.y; t.vy = 0;
   } else if (t.kind === 'butterfly') { t.rest = 0; t.goal = null; }
 }

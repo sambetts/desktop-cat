@@ -322,6 +322,99 @@ function checkButterfly(k) {
   return { frames: k.frames, checked: k.checked, flown, visits, leaps, png: k.sheet() };
 }
 
+// Break reminders: only if asked for, only when due, wherever you are, and taken back as soon as you take the hint.
+function checkBreaks(k) {
+  const { s, u, middle, home, floors } = k, quiet = Math.random;
+  settings.breakMinutes = 0; settings.interest = 0; working = 0; reminder = null; clocked = Date.now();
+  k.pose(middle, home.y, 'sit');
+  // The clock: off, on, away from the desk, and asleep.
+  const tick = (seconds) => { clocked -= seconds * 1000; clockIn(); };
+  tick(100); if (working) k.fail('Time must not be counted unless reminders are on');
+  settings.breakMinutes = 30;
+  for (let i = 0; i < 10; i++) tick(100); if (Math.round(working) !== 1000) k.fail(`Time at the computer must add up, not come to ${working}`);
+  tick(400); if (working) k.fail('A computer that has been asleep means a break');
+  tick(100); env.idle = 200; tick(1); if (working) k.fail('Three minutes away is a break');
+  env.idle = 0; working = 29 * 60;
+  k.run('Not due yet', 2, () => cat.stateTime > 0 && cat.t > 1.9); if (reminder) k.fail('The cat must not ask before a break is due');
+  // Every screen, even one it has to climb to, at any interest level. The whole bubble is on that screen, over the cat's head.
+  const seen = { left: 0, top: 0 }, bubble = props.bubble;
+  props.bubble = (x, text, bx, by, shown, area) => {
+    bubble(x, text, bx, by, shown, area);
+    const c = document.createElement('canvas'); c.width = area.x1 - area.x0 + 100; c.height = 460; const y = c.getContext('2d', { willReadFrequently: true }), oy = Math.max(area.top, by - 300) - 50;
+    y.translate(50 - area.x0, -oy); bubble(y, text, bx, by, 1, area); const d = y.getImageData(0, 0, c.width, c.height).data;
+    let drawn = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) { const px = (i >> 2) % c.width + area.x0 - 50, py = Math.floor((i >> 2) / c.width) + oy; drawn++; if (px < area.x0 || px >= area.x1 || py < area.top || py >= area.bottom) k.fail(`The bubble must stay on the screen (${px}, ${py})`); }
+    if (drawn < 3000) k.fail('The bubble must say something'); seen.left++;
+  };
+  for (const [i, f] of floors.entries()) for (const x of [f.x0 + 20, f.x1 - 20]) {
+    settings.interest = i % 2 ? 0 : 4; k.pose(middle, home.y, i % 2 ? 'sleep' : 'walk', { dur: 60 }); toys = []; reminder = null; working = 31 * 60;
+    env.cursor = { x, y: f.y - 200 };
+    k.run('Coming to remind you', 80, () => cat.state === 'remind' && cat.stateTime > 1.5 && reminder.shown === 1);
+    if (surfaceAt(cat.x, cat.y) !== f) k.fail(`The cat must remind you on the screen you are using (${f.id}), not at ${cat.x}, ${cat.y}`);
+    if (Math.abs(cat.rig.front[0]) > 0.3 || Math.abs(cat.rig.rear[0]) > 0.3) k.fail('The cat must turn to face you');
+    k.snap(x < middle ? 'Time for a stretch?' : 'By the edge');
+    scene(document.createElement('canvas').getContext('2d'), 0);
+  }
+  if (seen.left < floors.length * 2) k.fail('The bubble must be drawn');
+  const shows = k.run('Like this', 12, () => cat.state === 'stretch' && cat.stateTime > 1.2, () => {}); k.snap('Like this');
+  k.run('Still waiting', 6, () => cat.state === 'remind' && cat.stateTime > 1);
+  // Ignored, it gives up and asks again in ten minutes; answered, it starts the clock again.
+  const over = (label, seconds, expected) => { k.run(label, seconds, () => !reminder); if (Math.abs(working - expected) > 5) k.fail(`${label}: ${working}s on the clock, not ${expected}`); };
+  over('Ignored', 70, 20 * 60);
+  const again = () => { env.idle = 0; working = 31 * 60; settings.interest = 3; k.pose(middle, home.y, 'sit'); env.cursor = { x: middle + 40 * u, y: home.y - 300 }; k.run('Asking', 20, () => cat.state === 'remind' && cat.stateTime > 1); };
+  again(); pat(); if (cat.state !== 'sit' || !(cat.blink > 0)) k.fail('A click on the cat must do as an answer'); over('Answered with a click', 2, 0);
+  again(); k.run('Answered with a stroke', 6, () => cat.state === 'petted', (t) => k.point(cat.x + Math.sin(t * 9) * 7 * s, cat.y - 22 * s)); over('Stroked', 2, 0);
+  pointer = null; env.cursor = { x: -1, y: -1 }; updateHover();
+  again(); env.idle = 60; over('Gone for a stretch', 2, 0);
+  again(); settings.breakMinutes = 0; over('Switched off', 2, 0); settings.breakMinutes = 30;
+  // From on top of the window you're working in, and out of its box.
+  settings.interest = 2; env.active = { x: middle - 400 * u, y: home.y - 300 * u, width: 800 * u, height: 300 * u }; working = 31 * 60; env.cursor = { x: middle, y: home.y - 100 };
+  k.pose(middle, env.active.y, 'loaf', { onWindow: true }); k.run('From the window', 10, () => cat.state === 'remind' && cat.onWindow); reminder = null; env.active = null;
+  toys = [{ kind: 'box', x: middle, y: home.y, vy: 0, land: 0, rustle: 0 }]; k.pose(middle, home.y, 'sit', { inBox: toys[0] }); getComfy(); working = 31 * 60;
+  k.run('Out of the box to remind you', 12, () => cat.state === 'remind' && !cat.inBox);
+  props.bubble = bubble; reminder = null; working = 0; settings.breakMinutes = 0; Math.random = quiet;
+  return { frames: k.frames, checked: k.checked, png: k.sheet() };
+}
+
+// Presents: a toy mouse, carried to the cursor on whichever screen it is and left there. And the Christmas bauble.
+function checkPresents(k) {
+  const { s, u, middle, home, floors } = k, it = () => toyOf('mouse');
+  settings.interest = 3; reminder = null;
+  const whole = (m) => { const f = surfaceAt(m.x, m.y); return m.x - 7 * s >= f.x0 && m.x + 7 * s <= f.x1 && m.y - 5 * s >= f.top && m.y <= f.y; };
+  for (const [i, f] of floors.entries()) for (const x of [f.x0 + 15, (f.x0 + f.x1) / 2]) {
+    k.pose(middle, home.y, 'sit', { dur: 0.1 }); toys = []; giftIn = 0; env.cursor = { x, y: f.y - 150 };
+    const did = k.run('Fetching a present', 90, () => it() && cat.state === 'smug' && cat.stateTime > 1, () => {
+      if (cat.gift && cat.state === 'bring' && cat.stateTime > 0.8) k.snap('Look what I found');
+      if (cat.gift && cat.state === 'find' && cat.gift.age > 0.3) k.snap('What have we here?');
+    });
+    for (const state of ['find', 'bring', 'give']) if (!did.has(state)) k.fail(`The cat must ${state} its present, not just ${[...did].join('/')}`);
+    const m = it(); if (surfaceAt(m.x, m.y) !== f || m.y !== f.y || !whole(m) || cat.gift) k.fail(`The present must be left on the cursor's screen, all of it in view (${m.x}, ${m.y})`);
+    if (Math.abs(m.x - x) > 130 * u && x > f.x0 + catArt.padding) k.fail(`The present must be left near the cursor, not ${Math.abs(m.x - x)} away`);
+    if (giftIn < 600) k.fail('Presents must be a rare treat');
+    k.snap('For you!');
+  }
+  for (let t = 0; t < 46; t += 0.25) updateToys(0.25); if (it()) k.fail('A present must be cleared away in the end');
+  // Not to an empty chair, nor by an aloof cat, nor at night.
+  for (const [change, set] of [[{ idle: 100 }, {}], [{}, { interest: 1 }], [{ hour: 23 }, { nightSleep: true }]]) {
+    const was = [env, settings]; env = { ...env, ...change }; settings = { ...settings, ...set }; giftIn = 50; giftTime(10); [env, settings] = was;
+    if (giftIn !== 50) k.fail(`No presents with ${JSON.stringify({ ...change, ...set })}`);
+  }
+  grateful(); if (giftIn > 120) k.fail('A cat that has been made a fuss of must want to say thank you');
+  // Picked up with a present in its mouth, it drops it; and a present left on a screen that goes is moved to one that's there.
+  k.pose(middle, home.y, 'bring', { gift: { look: 1, age: 1 } }); toys = []; env.cursor = { x: middle + 600 * u, y: home.y - 100 };
+  for (let i = 0; i < 10; i++) update(k.step);
+  setState('sit', 9); update(k.step); if (cat.gift || !it()) k.fail('A cat that gives up on its errand must drop the present');
+  k.run('Dropped', 2, () => it().y === home.y && !it().vy);
+  it().x = env.width + 4000; settleToys(); if (!whole(it())) k.fail('A present must not be lost when the screens change');
+  k.pose(middle, home.y, 'bring', { gift: { look: 1, age: 1 } }); placeCat(); if (cat.gift) k.fail('A summoned cat leaves its present behind');
+  // The bauble is a ball like any other, only shinier.
+  toys = []; giftIn = Infinity; env.cursor = { x: middle, y: home.y - 100 }; settings.interest = 4;
+  toss('bauble'); if (toys[0]?.look !== 'bauble' || toys[0].kind !== 'yarn') k.fail('A bauble must be tossed in like a ball');
+  k.pose(middle - 200 * u, home.y, 'sit', { dur: 0.3 }); Object.assign(toys[0], { y: home.y - 200, vx: 0 }); let hit = false;
+  k.run('Batting the bauble', 25, () => hit, () => { if (cat.swat > 0.1 && toys[0] && Math.hypot(toys[0].x - cat.x, toys[0].y - cat.y) < 90 * u) { hit = true; k.snap('Bauble!'); } });
+  toys = []; giftIn = 1800;
+  return { frames: k.frames, checked: k.checked, png: k.sheet() };
+}
+
 // The purr is silent unless it is turned on, only plays for a contented cat, and stops when the fuss does.
 function checkPurr(k) {
   const audio = window.AudioContext, made = [];
@@ -353,7 +446,7 @@ function checkPurr(k) {
   } finally { purr.off(); window.AudioContext = audio; }
 }
 
-const checks = { butterfly: checkButterfly, box: checkBox, touch: checkTouch, purr: checkPurr };
+const checks = { breaks: checkBreaks, presents: checkPresents, butterfly: checkButterfly, box: checkBox, touch: checkTouch, purr: checkPurr };
 // The code that runs one of the checks in the page, with the cat at the given size.
 const code = (name, scale, projection) => `(() => {
   const previous = catArt.scale;

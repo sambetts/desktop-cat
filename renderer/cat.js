@@ -39,12 +39,12 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 // ---- world ----
 // look: where the cat's attention is, relative to it. watch: prey it can't reach. blink: a slow blink in progress.
 const newCat = () => ({ x: 300, y: 0, vx: 0, vy: 0, dir: 1, state: 'sit', t: 0, stateTime: 0, dur: 3, onWindow: false, air: false, swat: 0, daring: false, climb: null, route: null,
-  look: null, watch: false, blink: 0, calm: 0, pounce: null, leap: null, pace: 0, rig: null });
-const cats = [newCat()];
+  toYou: 0, gift: null, look: null, watch: false, blink: 0, calm: 0, pounce: null, leap: null, pace: 0, rig: null });
+const cats = [newCat()]; // (toYou: how far a sitting cat has turned to face you, from 0 to 1. gift: what it has in its mouth.)
 let cat = cats[0]; // the cat being thought about: everything a cat does is written as if it were the only one
 function as(one, act) { const before = cat; cat = one; try { return act(); } finally { cat = before; } }
 const behaviours = {}; // what a cat does in each state, by state, for the states that aren't in update() below
-let toys = []; // yarn, bowl, cup, laser, box, butterfly
+let toys = []; // yarn (or a bauble), bowl, cup, laser, box, butterfly, mouse
 const surfaceAt = (x, y = cat.y) => {
   const spanning = env.floors.filter((f) => x >= f.x0 && x < f.x1);
   const containing = spanning.find((f) => y > (f.top ?? 0) && y <= f.y);
@@ -193,7 +193,7 @@ function travel(goal, stop, dt) {
 }
 
 function setState(s, dur) {
-  if (s !== cat.state) { cat.route = null; cat.pounce = null; cat.leap = null; cat.after = null; cat.dribble = false; if (s !== 'box') cat.mood = null; cat.daring = Math.random() < climbChance(); }
+  if (s !== cat.state) { cat.route = null; cat.pounce = null; cat.leap = null; cat.after = null; cat.dribble = false; cat.toYou = 0; if (s !== 'box') cat.mood = null; cat.daring = Math.random() < climbChance(); }
   cat.state = s; cat.stateTime = 0; cat.dur = dur ?? rand(2, 5); cat.bat = null; cat.paw = null;
 }
 function jump(vy, vx = 0, then = null) { cat.vy = vy; cat.vx = vx; cat.air = true; cat.onWindow = false; setState('jump', 3); cat.landThen = then; }
@@ -221,23 +221,24 @@ function placeCat(point) {
   const home = env.floors.find((f) => f.primary) || env.floors[0];
   Object.assign(cat, {
     x: point ? point.x : (home.x0 + home.x1) / 2, y: point ? point.y : home.y, rig: null,
-    vx: 0, vy: 0, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, pounce: null, leap: null, inBox: null,
+    vx: 0, vy: 0, air: false, onWindow: false, ignoreWin: false, swat: 0, climb: null, pounce: null, leap: null, inBox: null, gift: null, goal: null,
   });
   dropGrip();
   setState('sit', 5);
 }
 window.catApi.onSummon((point) => placeCat(point));
 
-window.catApi.onToy((kind) => {
-  if (kind === 'yarn') {
+window.catApi.onToy(toss);
+function toss(kind) {
+  if (kind === 'yarn' || kind === 'bauble') {
     // Dropped from the top of the highest screen at the cursor, so it is visible as it falls.
     const x = env.cursor.x > 0 ? env.cursor.x : 600, under = env.floors.filter((f) => x >= f.x0 && x < f.x1);
-    toys.push({ kind, x, y: (under.length ? Math.min(...under.map((f) => f.top ?? 0)) : 0) + 100, vx: rand(-200, 200), vy: 0 });
+    toys.push({ kind: 'yarn', look: kind, x, y: (under.length ? Math.min(...under.map((f) => f.top ?? 0)) : 0) + 100, vx: rand(-200, 200), vy: 0 });
   } else if (kind === 'laser') toys.push({ kind, life: 20 });
   else if (kind === 'box') toggleBox();
   else if (kind === 'butterfly') releaseButterfly();
   else if (kind === 'food') toys.push(serve({ kind, meal: props.MENU[meals++ % props.MENU.length], food: 5, bite: 0, age: 0 }));
-});
+}
 
 // ---- meals ----
 let meals = 0; // each helping of the menu follows the last
@@ -330,6 +331,7 @@ function maybeBatCursor(dt) {
 }
 
 function decide() {
+  if (reminder?.who === cat && !reminder.over) return setState('remind', Infinity);
   const lvl = interest();
   const awake = env.idle < 20;
   const hungryBowl = toyOf('food');
@@ -342,6 +344,7 @@ function decide() {
   const toy = lvl > 0 && chaseTarget();
   if (toy) { setState('chase', rand(4, 8)); return; }
   if (temptedByButterfly()) return setState('flutter', rand(5, 9));
+  if (awake && bringing()) return setState('find', 3);
   if (temptedByBox(!awake || isNight())) return setState('toBox', 12);
   if (isNight() && lvl < 4) return nap(rand(30, 60));
   if (!awake && lvl < 4) {
@@ -406,6 +409,8 @@ function update(dt) {
   for (const one of cats) as(one, () => live(dt));
   updateToys(dt);
   visitors(dt);
+  remindYou(dt);
+  giftTime(dt);
   purr.hum(settings.purr ? Math.max(...cats.map(contentment)) : 0, dt);
 }
 function live(dt) {
@@ -572,6 +577,7 @@ function lookAround(dt) {
   else if (hunting) target = yarn && !toyOf('laser') ? { x: yarn.x, y: yarn.y - 12 } : cursor;
   else if (cat.state === 'toBowl' || cat.state === 'eat') target = toyOf('food');
   else if (cat.state === 'toCup') target = toyOf('cup');
+  else if (cat.state === 'remind' || cat.state === 'find') target = null; // eyes front
   else if (fly && Math.hypot(fly.x - cat.x, fly.y - cat.y) < 600 * u) target = fly; // nothing else is as interesting
   else if (cat.state === 'investigate' || (cursorSpeed > 2 && cursor && Math.hypot(cursor.x - cat.x, cursor.y - cat.y) < 800 * u)) target = cursor;
   if (target) { cat.look = { x: target.x - cat.x, y: target.y - cat.y }; cat.lookFor = 1.5; }
@@ -631,6 +637,7 @@ function updateToys(dt) {
     }
     if (t.kind === 'box') boxStep(t, dt);
     if (t.kind === 'butterfly') butterflyStep(t, dt);
+    if (t.kind === 'mouse') mouseStep(t, dt);
     if (t.kind === 'food') t.age += dt;
     if (t.kind === 'laser' || t.kind === 'bowl') { t.life -= dt; if (t.life <= 0) t.dead = true; }
   }
@@ -657,7 +664,8 @@ function fitCanvas() {
 // Everything there is to see, in overlay coordinates.
 function drawToys(ctx) {
   for (const t of toys) {
-    if (t.kind === 'yarn') props.yarn(ctx, t, YARN_RADIUS);
+    if (t.kind === 'yarn') (t.look === 'bauble' ? props.bauble : props.yarn)(ctx, t, YARN_RADIUS);
+    else if (t.kind === 'mouse') props.mouse(ctx, t, catArt.scale);
     else if (t.kind === 'food' || t.kind === 'bowl') props.meal(ctx, t, catArt.scale, cat.t);
     else if (t.kind === 'cup') props.cup(ctx, t);
     else if (t.kind === 'box') { props.box(ctx, t, catArt.scale); if (!boxed(t)) props.box(ctx, t, catArt.scale, { front: true }); }
@@ -692,17 +700,20 @@ function scene(ctx, dt) {
     if (dinner) props.crumbs(ctx, dinner, catArt.scale, c.t);
     if (c.inBox) inBox(ctx, c); else catArt.draw(ctx, c);
     if (dinner) props.meal(ctx, dinner, catArt.scale, c.t, { front: true });
+    if (c.gift) { const at = catArt.nose(c), side = c.rig?.side ?? c.dir; props.mouse(ctx, { ...c.gift, x: at.x + side * 0.6 * catArt.scale, y: at.y + 4 * catArt.scale, dir: side, life: 9, swing: c.t }, catArt.scale); }
   }
   for (const t of toys) if (t.kind === 'butterfly') props.butterfly(ctx, t, catArt.scale);
+  if (reminder?.shown) { const f = surfaceAt(reminder.who.x, reminder.who.y); props.bubble(ctx, reminder.text, reminder.who.x, reminder.who.y - 38 * catArt.scale, reminder.shown, screenArea(f)); }
   if (toyOf('laser') && env.cursor.x >= 0) props.laser(ctx, env.cursor.x, env.cursor.y, cat.t);
 }
 
 // A resting cat only breathes and blinks, so it needs far fewer frames than a running one; that saves power all day.
 function frameTime() {
-  if (toys.some((t) => (t.kind === 'cup' ? t.falling : t.kind === 'box' ? t.vy || t.land || t.rustle : true)) || splats.length) return 0;
+  const moving = { cup: (t) => t.falling, box: (t) => t.vy || t.land || t.rustle, mouse: (t) => t.vy || t.life < 1 };
+  if (toys.some((t) => (moving[t.kind] ? moving[t.kind](t) : true)) || splats.length || (reminder && reminder.shown < 1)) return 0;
   return Math.min(...cats.map((c) => {
-    if (c.vx || c.vy || c.swat || c.rig?.mix < 1 || c.rig?.tail[0] !== c.rig?.dir) return 0;
-    return c.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug', 'box'].includes(c.state) ? 1 / 30 : 0;
+    if (c.vx || c.vy || c.swat || c.rig?.mix < 1 || c.gift || c.rig?.tail[1]) return 0;
+    return c.state === 'sleep' ? 1 / 15 : ['sit', 'loaf', 'smug', 'box', 'remind'].includes(c.state) ? 1 / 30 : 0;
   }));
 }
 let last = 0, undrawn = Infinity;
